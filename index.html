@@ -2414,8 +2414,8 @@ function modalNovoOrcamento(editId){
     <textarea id="orc-desc-visual" rows="3" style="font-size:12px"></textarea>
   </div>
   <div class="form-grid-3" style="margin-bottom:12px">
-    <div class="form-group"><label>Prazo Execução</label><input type="text" id="orc-prazo-exec" value="01 (um) dia útil"></div>
-    <div class="form-group"><label>Prazo Entrega Laudo</label><input type="text" id="orc-prazo-laudo" value="7 dias"></div>
+    <div class="form-group"><label>Prazo Execução <span class="text-xs text-muted">(vazio = não aparece)</span></label><input type="text" id="orc-prazo-exec" value="" placeholder="ex.: 5 dias úteis"></div>
+    <div class="form-group"><label>Prazo Entrega Laudo <span class="text-xs text-muted">(só se tiver laudo)</span></label><input type="text" id="orc-prazo-laudo" value="" placeholder="ex.: 7 dias"></div>
     <div class="form-group"><label>Validade (dias)</label><input type="number" id="orc-validade" value="15"></div>
   </div>
   <div class="form-grid">
@@ -2503,8 +2503,9 @@ function atualizarEscopoDoServico(){
   const opt=sel.options[sel.selectedIndex];
   if(!opt.value||opt.value==='custom')return;
   document.getElementById('orc-desc-visual').value=opt.dataset.desc||'';
-  document.getElementById('orc-prazo-exec').value=opt.dataset.exec||'A combinar';
-  document.getElementById('orc-prazo-laudo').value=opt.dataset.laudo||'A combinar';
+  // Prazo vago ("A combinar", "Conforme cronograma") fica em branco: não vai pra proposta
+  document.getElementById('orc-prazo-exec').value=_prazoConcreto(opt.dataset.exec)?opt.dataset.exec:'';
+  document.getElementById('orc-prazo-laudo').value=_prazoConcreto(opt.dataset.laudo)?opt.dataset.laudo:'';
   document.getElementById('orc-validade').value=parseInt(opt.dataset.validade)||15;
   // preenche valor no primeiro item
   const firstVunit=document.querySelector('[id^="item-vunit-"]');
@@ -9175,16 +9176,32 @@ function gerarPDFOrcamento(id){
   setFont('bold',9,PRETO);
   txt('Ao(à) Interessado(a):', ML, y); y+=7;
 
+  // Seções numeradas na ordem em que aparecem (a de prazo pode sumir)
+  let _sec=0; const sec=(t)=>secTitulo(`${++_sec}. ${t}`);
+  // O que esta proposta realmente envolve — decide quais textos entram.
+  // Laudo, ensaio e certificações de teste só aparecem para serviços de
+  // laudo/teste; prazos só entram quando são concretos (têm número).
+  const _txtServ=_normBusca([orc.tipo_servico, ...itens.map(i=>i.descricao||i.nome||'')].join(' '));
+  const ehTecnico=/laudo|estanqueid|teste|ensaio|arquea|inspec|integridade|\bnr\b|nr ?\d|voc|passivo|hidrogeol|pericia|atestado|acustic/.test(_txtServ);
+  const ehTanqueLinha=/tanque|estanqueid|integridade|arquea|tubula|linhas? de/.test(_txtServ);
+  const prazoExec=_prazoConcreto(orc.prazo_execucao) ? String(orc.prazo_execucao).trim() : '';
+  const prazoLaudo=(ehTecnico && _prazoConcreto(orc.prazo_laudos)) ? String(orc.prazo_laudos).trim() : '';
+
   // 1.
-  secTitulo('1. TIPO DE SERVIÇO');
+  sec('TIPO DE SERVIÇO');
   paragrafoBloco(`Conforme solicitado, apresentamos proposta comercial para execução de ${orc.tipo_servico||'serviços técnicos'}, na unidade localizada em ${orc.cli_municipio||''}/${orc.cli_uf||''}, conforme normas técnicas aplicáveis.`);
 
-  // 2.
-  secTitulo('2. PRAZO PARA REALIZAÇÃO DOS SERVIÇOS');
-  paragrafoBloco(`Os serviços serão executados em aproximadamente ${orc.prazo_execucao||'01 (um) dia útil'}, considerando a disponibilidade da unidade para realização dos trabalhos. Os laudos técnicos serão entregues em até ${orc.prazo_laudos||'7 dias'} após a execução dos ensaios.`);
+  // 2. Prazo — só quando há prazo concreto; senão a seção não aparece
+  if(prazoExec || prazoLaudo){
+    sec('PRAZO PARA REALIZAÇÃO DOS SERVIÇOS');
+    const frases=[];
+    if(prazoExec) frases.push(`Os serviços serão executados em aproximadamente ${prazoExec}, considerando a disponibilidade da unidade para realização dos trabalhos.`);
+    if(prazoLaudo) frases.push(`Os laudos técnicos serão entregues em até ${prazoLaudo} após a execução ${ehTecnico?'dos ensaios':'dos serviços'}.`);
+    paragrafoBloco(frases.join(' '));
+  }
 
   // 3. Tabela
-  secTitulo('3. VALOR DA PROPOSTA');
+  sec('VALOR DA PROPOSTA');
   const cw1=CW*0.45, cw2=CW*0.18, cw3=CW*0.18, cw4=CW*0.19;
   const servicos=itens.filter(i=>!_ehMaterial(i));
   const materiais=itens.filter(i=>_ehMaterial(i));
@@ -9273,22 +9290,24 @@ function gerarPDFOrcamento(id){
   y+=13;
 
   // 4.
-  secTitulo('4. FORMA DE PAGAMENTO');
+  sec('FORMA DE PAGAMENTO');
   paragrafoBloco(orc.condicoes||'Condições de pagamento a serem definidas entre as partes.');
 
   // 5.
-  secTitulo('5. VALIDADE DA PROPOSTA');
+  sec('VALIDADE DA PROPOSTA');
   checkPag(9);
   txt(`A presente proposta possui validade de ${orc.validade_dias||15} dias a contar da data de emissão.`, ML, y); y+=9;
 
   // 6.
-  secTitulo('6. OBSERVAÇÕES');
-  const obs=[
-    `6.1. Os serviços serão executados pela empresa ${EMPRESA_NOME.split(' ').slice(0,4).join(' ')}, com acompanhamento de responsável técnico habilitado.`,
-    `6.2. Para execução dos serviços, deverá ser disponibilizada toda a documentação anterior dos tanques e linhas da unidade.`,
-    `6.3. Em caso de aprovação desta proposta, favor entrar em contato através do telefone ${EMPRESA_TEL} ou pelo e-mail ${EMPRESA_EMAIL}.`,
+  sec('OBSERVAÇÕES');
+  const nObs=_sec;
+  const obsTxt=[
+    `Os serviços serão executados pela empresa ${EMPRESA_NOME.split(' ').slice(0,4).join(' ')}, com acompanhamento de responsável técnico habilitado.`,
+    ...(ehTanqueLinha?['Para execução dos serviços, deverá ser disponibilizada toda a documentação anterior dos tanques e linhas da unidade.']:[]),
+    `Em caso de aprovação desta proposta, favor entrar em contato através do telefone ${EMPRESA_TEL} ou pelo e-mail ${EMPRESA_EMAIL}.`,
+    ...(orc.observacoes?[orc.observacoes]:[]),
   ];
-  if(orc.observacoes) obs.push(`6.4. ${orc.observacoes}`);
+  const obs=obsTxt.map((t,i)=>`${nObs}.${i+1}. ${t}`);
   obs.forEach(o=>{
     const lo=doc.splitTextToSize(o,CW);
     const h=lo.length*4.8+2;
@@ -9298,14 +9317,19 @@ function gerarPDFOrcamento(id){
   y+=3;
 
   // 7.
-  secTitulo('7. CERTIFICAÇÕES E CREDENCIAMENTOS DA EMPRESA PARA EXECUTAR O SERVIÇO');
-  const certs=[
+  sec('CERTIFICAÇÕES E CREDENCIAMENTOS DA EMPRESA PARA EXECUTAR O SERVIÇO');
+  // Itens de equipamento/teste só para serviços de laudo/teste
+  const certs = ehTecnico ? [
     '• Serviços executados por engenheiro mecânico e equipe técnica especializada;',
     '• Equipamentos de medição com calibração periódica;',
     '• Utilização de ultrassom calibrado para medição de espessura;',
     '• Equitest, manômetros e vacuômetros com calibração anual;',
     '• Empresa credenciada para execução de testes de estanqueidade conforme ABNT NBR 13784;',
     '• Empresa cadastrada junto ao CTF/IBAMA para emissão de documentação ambiental;',
+    '• Regularidade junto ao Corpo de Bombeiros.',
+  ] : [
+    '• Serviços executados sob responsabilidade de engenheiro mecânico registrado no CREA;',
+    '• Equipe técnica própria e especializada em postos de combustíveis;',
     '• Regularidade junto ao Corpo de Bombeiros.',
   ];
   certs.forEach(c=>{ checkPag(7); txt(c,ML,y); y+=5; });
@@ -10410,6 +10434,13 @@ function _quaseIgual(a,b){ // distância de edição <= 1
     if(a.length>b.length) i++; else if(b.length>a.length) j++; else {i++;j++;}
   }
   return dif + (a.length-i) + (b.length-j) <= 1;
+}
+// Prazo "concreto" = tem número ("5 dias", "01 (um) dia útil", "dez dias").
+// "A combinar", "Conforme cronograma" etc. não entram na proposta.
+function _prazoConcreto(p){
+  const t=_normBusca(p);
+  if(!t) return false;
+  return /\d/.test(t) || /\b(um|uma|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|quinze|vinte|trinta|sessenta|noventa)\b/.test(t);
 }
 function _buscarClientesAuto(fonte, texto, limite=8){
   const q=_normBusca(texto);
