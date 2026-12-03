@@ -2414,13 +2414,11 @@ function modalNovoOrcamento(editId){
     <textarea id="orc-desc-visual" rows="3" style="font-size:12px"></textarea>
   </div>
   <div class="form-grid-3" style="margin-bottom:12px">
-    <div class="form-group"><label>Prazo Execução <span class="text-xs text-muted">(vazio = não aparece)</span></label><input type="text" id="orc-prazo-exec" value="" placeholder="ex.: 5 dias úteis" oninput="this.dataset.manual=this.value.trim()?'1':'';_estimarPrazoOrc()"><div class="text-xs" id="orc-prazo-hint" style="margin-top:3px;color:var(--azul2)"></div></div>
     <div class="form-group"><label>Prazo Entrega Laudo <span class="text-xs text-muted">(só se tiver laudo)</span></label><input type="text" id="orc-prazo-laudo" value="" placeholder="ex.: 7 dias"></div>
     <div class="form-group"><label>Validade (dias)</label><input type="number" id="orc-validade" value="15"></div>
   </div>
   <div class="form-grid">
     <div class="form-group"><label>Local de Assinatura</label><input type="text" id="orc-local" value="${D.config.local_assinatura||'Cachoeiro de Itapemirim – ES'}"></div>
-    <div class="form-group"><label>Condições de Pagamento</label><input type="text" id="orc-pgto" value="A combinar."></div>
   </div><hr class="divider">
   <div class="flex flex-between flex-center" style="margin-bottom:8px">
     <div style="font-size:13px;font-weight:600;color:var(--azul)">Itens do Orçamento</div>
@@ -2449,6 +2447,44 @@ function modalNovoOrcamento(editId){
   </div>
 
   <div class="item-total-bar" style="background:var(--azul);color:white;font-size:15px;margin-top:8px">TOTAL GERAL: <span id="orc-total-val">R$ 0,00</span></div>
+  <div class="form-grid" style="margin-top:12px;background:var(--cinza-bg);border-radius:10px;padding:12px">
+    <div class="form-group span2" style="margin-bottom:4px;font-size:13px;font-weight:600;color:var(--azul)">Prazo de execução e forma de pagamento <span class="text-xs text-muted" style="font-weight:400">— o texto é montado sozinho e pode ser editado à mão</span></div>
+    <div class="form-group">
+      <label>Prazo de execução</label>
+      <div class="flex gap-8" style="flex-wrap:wrap">
+        <select id="orc-prazo-modo" onchange="_prazoModoMudou()" style="flex:1;min-width:170px">
+          <option value="qtd">Estimar pela quantidade</option>
+          <option value="uteis">Dias úteis</option>
+          <option value="corridos">Dias corridos</option>
+          <option value="nao" selected>Não informar</option>
+          <option value="manual">Escrever à mão</option>
+        </select>
+        <span id="orc-prazo-taxa-wrap" class="flex gap-8 flex-center"><input type="number" id="orc-prazo-taxa" min="0.1" step="0.5" style="width:70px" oninput="_estimarPrazoOrc()"><span class="text-xs" id="orc-prazo-taxa-un">por dia útil</span></span>
+        <span id="orc-prazo-dias-wrap" class="flex gap-8 flex-center"><input type="number" id="orc-prazo-dias" min="1" step="1" style="width:70px" oninput="_estimarPrazoOrc()"><span class="text-xs">dias</span></span>
+      </div>
+      <input type="text" id="orc-prazo-exec" value="" placeholder="(não aparece na proposta)" style="margin-top:6px" oninput="document.getElementById('orc-prazo-modo').value=this.value.trim()?'manual':'nao';_prazoModoMudou()">
+      <div class="text-xs" id="orc-prazo-hint" style="margin-top:3px;color:var(--azul2)"></div>
+    </div>
+    <div class="form-group">
+      <label>Forma de pagamento</label>
+      <div class="flex gap-8" style="flex-wrap:wrap">
+        <select id="orc-pgto-modo" onchange="_pgtoModoMudou()" style="flex:1;min-width:170px">
+          <option value="entrada">Entrada + restante na conclusão</option>
+          <option value="entrada_parc">Entrada + parcelas</option>
+          <option value="parcelado">Parcelado sem entrada</option>
+          <option value="avista_conc">À vista na conclusão</option>
+          <option value="avista_aprov">À vista na aprovação</option>
+          <option value="faturado">Faturado (dias após a conclusão)</option>
+          <option value="combinar" selected>A combinar</option>
+          <option value="manual">Escrever à mão</option>
+        </select>
+        <span id="orc-pgto-pct-wrap" class="flex gap-8 flex-center"><input type="number" id="orc-pgto-pct" value="50" min="1" max="99" style="width:62px" oninput="_atualizarPagamentoOrc()"><span class="text-xs">% entrada</span></span>
+        <span id="orc-pgto-parc-wrap" class="flex gap-8 flex-center"><input type="number" id="orc-pgto-parc" value="3" min="2" max="48" style="width:58px" oninput="_atualizarPagamentoOrc()"><span class="text-xs">parcelas</span></span>
+        <span id="orc-pgto-dias-wrap" class="flex gap-8 flex-center"><input type="number" id="orc-pgto-dias" value="30" min="1" style="width:58px" oninput="_atualizarPagamentoOrc()"><span class="text-xs">dias</span></span>
+      </div>
+      <textarea id="orc-pgto" rows="3" style="margin-top:6px" oninput="document.getElementById('orc-pgto-modo').value='manual';_pgtoModoMudou()">A combinar.</textarea>
+    </div>
+  </div>
   <div class="form-group" style="margin-top:8px"><label>Observações adicionais</label><textarea id="orc-obs" rows="2"></textarea></div>`,
   `<button class="btn btn-outline" onclick="fecharModal()">Cancelar</button>${ed?`<button class="btn btn-success" onclick="salvarOrcamento(${editId},true)">${icon('check',16)} Salvar e Aprovar</button>`:''}<button class="btn btn-primary" onclick="salvarOrcamento(${editId||'null'})">${icon('check',16)} ${ed?'Salvar Alterações':'Salvar Orçamento'}</button>`,true);
 
@@ -2466,11 +2502,12 @@ function modalNovoOrcamento(editId){
     document.getElementById('orc-tel').value=ed.cli_telefone||'';
     document.getElementById('orc-desc-visual').value=ed.tipo_servico||'';
     document.getElementById('orc-prazo-exec').value=ed.prazo_execucao||'';
-    // prazo já salvo vale como "digitado à mão" — a estimativa só aparece como dica
-    document.getElementById('orc-prazo-exec').dataset.manual = ed.prazo_execucao ? '1' : '';
+    // Valores já salvos entram como "escrito à mão"; a estimativa aparece como dica
+    document.getElementById('orc-prazo-modo').value = ed.prazo_execucao ? 'manual' : 'nao';
     document.getElementById('orc-prazo-laudo').value=ed.prazo_laudos||'';
     document.getElementById('orc-validade').value=ed.validade_dias||15;
     document.getElementById('orc-pgto').value=ed.condicoes||'';
+    document.getElementById('orc-pgto-modo').value = ed.condicoes ? 'manual' : 'combinar';
     document.getElementById('orc-obs').value=ed.observacoes||'';
     if(ed.local_assinatura) document.getElementById('orc-local').value=ed.local_assinatura;
     // Tipo de orçamento
@@ -2489,6 +2526,8 @@ function modalNovoOrcamento(editId){
   } else {
     addItemOrc();
   }
+  // Mostra os campos certos de prazo e pagamento para o modo atual
+  _prazoModoMudou(); _pgtoModoMudou();
   setTimeout(()=>{
     setupAutoCompleteCliente('orc-razao', cl=>{
       document.getElementById('orc-cnpj').value   = cl.cnpj||'';
@@ -2506,8 +2545,7 @@ function atualizarEscopoDoServico(){
   if(!opt.value||opt.value==='custom')return;
   document.getElementById('orc-desc-visual').value=opt.dataset.desc||'';
   // Prazo vago ("A combinar", "Conforme cronograma") fica em branco: não vai pra proposta
-  document.getElementById('orc-prazo-exec').value=_prazoConcreto(opt.dataset.exec)?opt.dataset.exec:'';
-  document.getElementById('orc-prazo-exec').dataset.manual='';
+  _prazoPadraoDoTipo(opt.dataset.exec);
   document.getElementById('orc-prazo-laudo').value=_prazoConcreto(opt.dataset.laudo)?opt.dataset.laudo:'';
   document.getElementById('orc-validade').value=parseInt(opt.dataset.validade)||15;
   // preenche valor no primeiro item
@@ -2615,7 +2653,9 @@ function calcTotalOrc(){
   const elMat=document.getElementById('orc-total-mat'); if(elMat) elMat.textContent=fmtBRL(tMat);
   const el=document.getElementById('orc-total-val');
   if(el) el.textContent=fmtBRL(tServ+tMat);
+  window._orcTotalAtual=tServ+tMat;
   _estimarPrazoOrc();
+  _atualizarPagamentoOrc();
 }
 // ── Prazo estimado pela quantidade ─────────────────────────────
 // Serviços medidos por metro têm produtividade conhecida; o prazo de
@@ -2642,26 +2682,103 @@ function _numExtenso(n){
   return String(n);
 }
 function _textoDiasUteis(n){ return `${String(n).padStart(2,'0')} (${_numExtenso(n)}) ${n===1?'dia útil':'dias úteis'}`; }
-function _estimarPrazoOrc(){
-  const campo=document.getElementById('orc-prazo-exec'), hint=document.getElementById('orc-prazo-hint');
-  if(!campo||!hint) return;
+// Modo do prazo ao escolher o tipo de serviço: tipo com produtividade →
+// estima pela quantidade; tipo com prazo concreto → dias úteis/texto do
+// tipo; prazo vago → não informar.
+function _prazoPadraoDoTipo(prazoTipo){
+  const modo=document.getElementById('orc-prazo-modo'); if(!modo) return;
   const regra=_regraPrazoOrc();
-  if(!regra){ hint.innerHTML=''; return; }
+  if(regra){ modo.value='qtd'; document.getElementById('orc-prazo-taxa').value=regra.porDia; }
+  else if(_prazoConcreto(prazoTipo)){ modo.value='manual'; document.getElementById('orc-prazo-exec').value=prazoTipo; }
+  else { modo.value='nao'; }
+  _prazoModoMudou();
+}
+function _prazoModoMudou(){
+  const m=document.getElementById('orc-prazo-modo')?.value;
+  if(!m) return;
+  document.getElementById('orc-prazo-taxa-wrap').style.display = m==='qtd'?'':'none';
+  document.getElementById('orc-prazo-dias-wrap').style.display = (m==='uteis'||m==='corridos')?'':'none';
+  if(m==='qtd' && !(parseFloat(document.getElementById('orc-prazo-taxa').value)>0)){
+    document.getElementById('orc-prazo-taxa').value=(_regraPrazoOrc()?.porDia)||1;
+  }
+  _estimarPrazoOrc();
+}
+function _qtdServicosOrc(){
   let q=0;
   document.querySelectorAll('#itens-orc .item-row').forEach(row=>{
     const idx=row.id.split('-')[1];
     q+=parseFloat(document.getElementById('item-qty-'+idx)?.value||0)||0;
   });
-  if(!q){ hint.innerHTML=''; return; }
-  const dias=Math.max(1,Math.ceil(q/regra.porDia));
-  const est=_textoDiasUteis(dias);
-  const conta=`${q.toLocaleString('pt-BR')} ${regra.un} ÷ ${regra.porDia} ${regra.rotulo} = ${est}`;
-  if(campo.dataset.manual==='1' && campo.value.trim() && campo.value.trim()!==est){
-    hint.innerHTML=`Estimativa: ${esc(conta)} · <a href="#" onclick="event.preventDefault();const c=document.getElementById('orc-prazo-exec');c.dataset.manual='';_estimarPrazoOrc()">usar estimativa</a>`;
-  } else {
-    campo.value=est; campo.dataset.manual='';
-    hint.textContent=`Estimado automaticamente: ${conta} (pode alterar)`;
+  return q;
+}
+function _estimarPrazoOrc(){
+  const campo=document.getElementById('orc-prazo-exec'), hint=document.getElementById('orc-prazo-hint');
+  const modoEl=document.getElementById('orc-prazo-modo');
+  if(!campo||!hint||!modoEl) return;
+  const m=modoEl.value, regra=_regraPrazoOrc();
+  const un=(regra&&regra.un)||'un';
+  document.getElementById('orc-prazo-taxa-un').textContent=`${un} por dia útil`;
+  const q=_qtdServicosOrc();
+  const estimativa=()=>{
+    const taxa=parseFloat(document.getElementById('orc-prazo-taxa').value)||(regra&&regra.porDia)||0;
+    if(!q||!taxa) return null;
+    const dias=Math.max(1,Math.ceil(q/taxa));
+    return {texto:_textoDiasUteis(dias), conta:`${q.toLocaleString('pt-BR')} ${un} ÷ ${String(taxa).replace('.',',')} ${un} por dia útil = ${_textoDiasUteis(dias)}`};
+  };
+  if(m==='qtd'){
+    const e=estimativa();
+    campo.value=e?e.texto:'';
+    hint.textContent=e?`Estimado: ${e.conta}`:'Informe a quantidade nos itens e quantos(as) por dia útil.';
+  } else if(m==='uteis'||m==='corridos'){
+    const n=parseInt(document.getElementById('orc-prazo-dias').value)||0;
+    campo.value = n>0 ? (m==='uteis' ? _textoDiasUteis(n) : `${String(n).padStart(2,'0')} (${_numExtenso(n)}) ${n===1?'dia corrido':'dias corridos'}`) : '';
+    hint.textContent = n>0 ? '' : 'Informe a quantidade de dias.';
+  } else if(m==='nao'){
+    campo.value=''; hint.textContent='A seção de prazo não aparece na proposta.';
+  } else { // manual
+    const e=regra?estimativa():null;
+    hint.innerHTML = e && campo.value.trim()!==e.texto
+      ? `Estimativa pela quantidade: ${esc(e.conta)} · <a href="#" onclick="event.preventDefault();document.getElementById('orc-prazo-modo').value='qtd';_prazoModoMudou()">usar estimativa</a>`
+      : (campo.value.trim() && !_prazoConcreto(campo.value) ? 'Sem número de dias — este prazo não vai aparecer na proposta.' : '');
   }
+}
+// ── Forma de pagamento: texto montado a partir do modelo escolhido ─────
+function _pctExtenso(p){ return Number.isInteger(p) ? `${p}% (${_numExtenso(p)} por cento)` : `${String(p).replace('.',',')}%`; }
+function _parcelasTexto(valor, n){
+  const base=Math.floor(valor*100/n)/100;
+  const ultima=Math.round((valor-base*(n-1))*100)/100;
+  return Math.abs(ultima-base)<0.005
+    ? `${n} (${_numExtenso(n)}) parcelas mensais de ${fmtBRL(base)}`
+    : `${n} (${_numExtenso(n)}) parcelas mensais, sendo ${n-1} de ${fmtBRL(base)} e a última de ${fmtBRL(ultima)}`;
+}
+function _pgtoModoMudou(){
+  const m=document.getElementById('orc-pgto-modo')?.value;
+  if(!m) return;
+  document.getElementById('orc-pgto-pct-wrap').style.display = (m==='entrada'||m==='entrada_parc')?'':'none';
+  document.getElementById('orc-pgto-parc-wrap').style.display = (m==='entrada_parc'||m==='parcelado')?'':'none';
+  document.getElementById('orc-pgto-dias-wrap').style.display = m==='faturado'?'':'none';
+  _atualizarPagamentoOrc();
+}
+function _atualizarPagamentoOrc(){
+  const modoEl=document.getElementById('orc-pgto-modo'), campo=document.getElementById('orc-pgto');
+  if(!modoEl||!campo) return;
+  const m=modoEl.value;
+  if(m==='manual') return;
+  const T=Math.round((window._orcTotalAtual||0)*100)/100;
+  const pct=Math.min(99,Math.max(1,parseFloat(document.getElementById('orc-pgto-pct').value)||50));
+  const n=Math.max(2,parseInt(document.getElementById('orc-pgto-parc').value)||2);
+  const dias=Math.max(1,parseInt(document.getElementById('orc-pgto-dias').value)||30);
+  const ent=Math.round(T*pct)/100, saldo=Math.round((T-ent)*100)/100;
+  const txt={
+    entrada: `${_pctExtenso(pct)} do valor, ${fmtBRL(ent)}, de entrada na aprovação da proposta, e ${_pctExtenso(Math.round((100-pct)*100)/100)}, ${fmtBRL(saldo)}, na conclusão dos serviços.`,
+    entrada_parc: `${_pctExtenso(pct)} do valor, ${fmtBRL(ent)}, de entrada na aprovação da proposta, e o saldo de ${fmtBRL(saldo)} em ${_parcelasTexto(saldo,n)}, a primeira 30 (trinta) dias após a conclusão dos serviços.`,
+    parcelado: `Pagamento em ${_parcelasTexto(T,n)}, a primeira na conclusão dos serviços.`,
+    avista_conc: `Pagamento à vista, ${fmtBRL(T)}, na conclusão dos serviços.`,
+    avista_aprov: `Pagamento à vista, ${fmtBRL(T)}, na aprovação da proposta.`,
+    faturado: `Pagamento de ${fmtBRL(T)} em ${dias} (${_numExtenso(dias)}) dias após a conclusão dos serviços.`,
+    combinar: 'A combinar.',
+  }[m];
+  if(txt!==undefined) campo.value=txt;
 }
 function coletarItensOrc(){
   const itens=[];
