@@ -2414,7 +2414,7 @@ function modalNovoOrcamento(editId){
     <textarea id="orc-desc-visual" rows="3" style="font-size:12px"></textarea>
   </div>
   <div class="form-grid-3" style="margin-bottom:12px">
-    <div class="form-group"><label>Prazo Execução <span class="text-xs text-muted">(vazio = não aparece)</span></label><input type="text" id="orc-prazo-exec" value="" placeholder="ex.: 5 dias úteis"></div>
+    <div class="form-group"><label>Prazo Execução <span class="text-xs text-muted">(vazio = não aparece)</span></label><input type="text" id="orc-prazo-exec" value="" placeholder="ex.: 5 dias úteis" oninput="this.dataset.manual=this.value.trim()?'1':'';_estimarPrazoOrc()"><div class="text-xs" id="orc-prazo-hint" style="margin-top:3px;color:var(--azul2)"></div></div>
     <div class="form-group"><label>Prazo Entrega Laudo <span class="text-xs text-muted">(só se tiver laudo)</span></label><input type="text" id="orc-prazo-laudo" value="" placeholder="ex.: 7 dias"></div>
     <div class="form-group"><label>Validade (dias)</label><input type="number" id="orc-validade" value="15"></div>
   </div>
@@ -2466,6 +2466,8 @@ function modalNovoOrcamento(editId){
     document.getElementById('orc-tel').value=ed.cli_telefone||'';
     document.getElementById('orc-desc-visual').value=ed.tipo_servico||'';
     document.getElementById('orc-prazo-exec').value=ed.prazo_execucao||'';
+    // prazo já salvo vale como "digitado à mão" — a estimativa só aparece como dica
+    document.getElementById('orc-prazo-exec').dataset.manual = ed.prazo_execucao ? '1' : '';
     document.getElementById('orc-prazo-laudo').value=ed.prazo_laudos||'';
     document.getElementById('orc-validade').value=ed.validade_dias||15;
     document.getElementById('orc-pgto').value=ed.condicoes||'';
@@ -2505,6 +2507,7 @@ function atualizarEscopoDoServico(){
   document.getElementById('orc-desc-visual').value=opt.dataset.desc||'';
   // Prazo vago ("A combinar", "Conforme cronograma") fica em branco: não vai pra proposta
   document.getElementById('orc-prazo-exec').value=_prazoConcreto(opt.dataset.exec)?opt.dataset.exec:'';
+  document.getElementById('orc-prazo-exec').dataset.manual='';
   document.getElementById('orc-prazo-laudo').value=_prazoConcreto(opt.dataset.laudo)?opt.dataset.laudo:'';
   document.getElementById('orc-validade').value=parseInt(opt.dataset.validade)||15;
   // preenche valor no primeiro item
@@ -2612,6 +2615,53 @@ function calcTotalOrc(){
   const elMat=document.getElementById('orc-total-mat'); if(elMat) elMat.textContent=fmtBRL(tMat);
   const el=document.getElementById('orc-total-val');
   if(el) el.textContent=fmtBRL(tServ+tMat);
+  _estimarPrazoOrc();
+}
+// ── Prazo estimado pela quantidade ─────────────────────────────
+// Serviços medidos por metro têm produtividade conhecida; o prazo de
+// execução é calculado pela soma das quantidades dos itens de serviço.
+// Se o prazo for digitado à mão, ele vale e a estimativa vira só uma dica.
+const REGRAS_PRAZO_ORC=[
+  { teste:/canalet/, porDia:4, un:'m', rotulo:'m por dia útil' },  // troca de canaletas: 4 m/dia útil
+];
+function _regraPrazoOrc(){
+  const sel=document.getElementById('orc-servico-id');
+  const tipo=sel&&sel.value&&sel.value!=='custom'?sel.options[sel.selectedIndex].text:'';
+  const itens=[...document.querySelectorAll('#itens-orc textarea[id^="item-desc-"]')].map(t=>t.value).join(' ');
+  const txt=_normBusca([tipo, document.getElementById('orc-desc-visual')?.value, itens].join(' '));
+  return REGRAS_PRAZO_ORC.find(r=>r.teste.test(txt))||null;
+}
+function _numExtenso(n){
+  const u=['zero','um','dois','três','quatro','cinco','seis','sete','oito','nove','dez','onze','doze','treze','quatorze','quinze','dezesseis','dezessete','dezoito','dezenove'];
+  const d=['','','vinte','trinta','quarenta','cinquenta','sessenta','setenta','oitenta','noventa'];
+  const c=['','cento','duzentos','trezentos','quatrocentos','quinhentos','seiscentos','setecentos','oitocentos','novecentos'];
+  if(n<20) return u[n];
+  if(n<100) return d[Math.floor(n/10)]+(n%10?' e '+u[n%10]:'');
+  if(n===100) return 'cem';
+  if(n<1000) return c[Math.floor(n/100)]+(n%100?' e '+_numExtenso(n%100):'');
+  return String(n);
+}
+function _textoDiasUteis(n){ return `${String(n).padStart(2,'0')} (${_numExtenso(n)}) ${n===1?'dia útil':'dias úteis'}`; }
+function _estimarPrazoOrc(){
+  const campo=document.getElementById('orc-prazo-exec'), hint=document.getElementById('orc-prazo-hint');
+  if(!campo||!hint) return;
+  const regra=_regraPrazoOrc();
+  if(!regra){ hint.innerHTML=''; return; }
+  let q=0;
+  document.querySelectorAll('#itens-orc .item-row').forEach(row=>{
+    const idx=row.id.split('-')[1];
+    q+=parseFloat(document.getElementById('item-qty-'+idx)?.value||0)||0;
+  });
+  if(!q){ hint.innerHTML=''; return; }
+  const dias=Math.max(1,Math.ceil(q/regra.porDia));
+  const est=_textoDiasUteis(dias);
+  const conta=`${q.toLocaleString('pt-BR')} ${regra.un} ÷ ${regra.porDia} ${regra.rotulo} = ${est}`;
+  if(campo.dataset.manual==='1' && campo.value.trim() && campo.value.trim()!==est){
+    hint.innerHTML=`Estimativa: ${esc(conta)} · <a href="#" onclick="event.preventDefault();const c=document.getElementById('orc-prazo-exec');c.dataset.manual='';_estimarPrazoOrc()">usar estimativa</a>`;
+  } else {
+    campo.value=est; campo.dataset.manual='';
+    hint.textContent=`Estimado automaticamente: ${conta} (pode alterar)`;
+  }
 }
 function coletarItensOrc(){
   const itens=[];
@@ -2621,7 +2671,7 @@ function coletarItensOrc(){
     const q=parseFloat(document.getElementById('item-qty-'+idx)?.value||1);
     const v=parseFloat(document.getElementById('item-vunit-'+idx)?.value||0);
     const d=parseFloat(document.getElementById('item-desc-pct-'+idx)?.value||0);
-    if(v>0) itens.push({descricao:desc,quantidade:q,valor_unit:v,desconto:d,unidade:'un',tipo:'servico'});
+    if(v>0) itens.push({descricao:desc,quantidade:q,valor_unit:v,desconto:d,unidade:(_regraPrazoOrc()?.un)||'un',tipo:'servico'});
   });
   return itens;
 }
@@ -9243,7 +9293,8 @@ function gerarPDFOrcamento(id){
     const descY0=y+rowH/2-blocoAlt/2+LINHA_ALT/2+1;
     descLinhas.forEach((ln,i)=>txt(ln, ML+cw1/2, descY0+i*LINHA_ALT,{align:'center'}));
     const midY=y+rowH/2+1;
-    txt(String(q),    ML+cw1+cw2/2,    midY,{align:'center'});
+    const _un=String(item.unidade||'').trim();
+    txt(String(q).replace('.',',')+(_un&&_un!=='un'?` ${_un}`:''),    ML+cw1+cw2/2,    midY,{align:'center'});
     txt(fmtBRL(v),    ML+cw1+cw2+cw3/2,midY,{align:'center'});
     txt(fmtBRL(tot),  ML+cw1+cw2+cw3+cw4/2,midY,{align:'center'});
     y+=rowH;
