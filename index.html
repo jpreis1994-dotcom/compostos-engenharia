@@ -498,6 +498,7 @@ tr:hover td{ background:#F3F8FF; }
       <a onclick="nav('pagar')" id="nav-pagar"><svg class="ico-svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4z"/></svg> Contas a Pagar</a>
       <a onclick="nav('cartao')" id="nav-cartao">💳 Cartão de Crédito</a>
       <a onclick="nav('funcionarios')" id="nav-funcionarios"><svg class="ico-svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 18h20v2H2zM4 18v-2a8 8 0 0 1 16 0v2"/><path d="M10 4.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5"/></svg> Funcionários / OS</a>
+      <a onclick="nav('equipe')" id="nav-equipe">📅 Diário de Equipe <span class="badge badge-amarelo" style="font-size:9px;padding:1px 6px;margin-left:4px">BETA</span></a>
       <a onclick="nav('estoque')" id="nav-estoque"><svg class="ico-svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg> Estoque</a>
       <a onclick="nav('laudos')" id="nav-laudos"><svg class="ico-svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 15l2 2 4-4"/></svg> Laudos Emitidos</a>
       <div class="nav-sep">Consolidação</div>
@@ -618,7 +619,7 @@ function icon(nome, tam){
 
 
 // Cache local dos dados
-let D = { receita_categorias:[], despesa_categorias:[], os:[], fluxo:[], receber:[], pagar:[], orcamentos:[], tipos_servico:[], tipos_despesa:[], cartao_itens:[], funcionarios_os:[], config:{}, clientes:[], estoque:[], estoque_mov:[], auditoria_ok:[], cli_grupos:[], cli_dispensados:[], cli_ocultos:[], laudos_emitidos:[] };
+let D = { receita_categorias:[], despesa_categorias:[], os:[], fluxo:[], receber:[], pagar:[], orcamentos:[], tipos_servico:[], tipos_despesa:[], cartao_itens:[], funcionarios_os:[], equipe_membros:[], diario_equipe:[], config:{}, clientes:[], estoque:[], estoque_mov:[], auditoria_ok:[], cli_grupos:[], cli_dispensados:[], cli_ocultos:[], laudos_emitidos:[] };
 
 // Categorias que afetam o SALDO mas NÃO são resultado operacional da empresa
 // (retiradas do dono e aportes de dinheiro pessoal)
@@ -1074,6 +1075,14 @@ async function carregarTudo(){
     else D.cartao_itens = [];
   } catch(e) { D.cartao_itens = []; }
 
+  // Diário de Equipe (beta) — tabelas podem não existir ainda
+  try {
+    const [resEM, resDE] = await Promise.all([sbSelectTudo('equipe_membros',['ordem',true]), sbSelectTudo('diario_equipe',['data',true])]);
+    D._diario_sem_tabela = !!(resEM.error || resDE.error);
+    D.equipe_membros = resEM.error ? [] : (resEM.data||[]);
+    D.diario_equipe  = resDE.error ? [] : (resDE.data||[]);
+  } catch(e) { D.equipe_membros = []; D.diario_equipe = []; D._diario_sem_tabela = true; }
+
   // Carrega tipos de despesa customizados (tabela pode não existir ainda)
   try {
     const resTD = await sbSelectTudo('tipos_despesa');
@@ -1320,7 +1329,7 @@ async function doLogout(){
 // ══════════════════════════════════════════════════════════════
 // NAVEGAÇÃO
 // ══════════════════════════════════════════════════════════════
-const PAGE_TITLES={dashboard:'Dashboard',agenda:'Agenda',clientes:'Clientes',orcamentos:'Orçamentos',os:'Ordens de Serviço',fluxo:'Fluxo de Caixa',extrato:'Importar Extrato',receber:'Contas a Receber',pagar:'Contas a Pagar',cartao:'Cartão de Crédito',funcionarios:'Funcionários por OS',estoque:'Estoque',laudos:'Laudos Emitidos',relatorios:'Relatórios',auditoria:'Auditoria',config:'Configurações'};
+const PAGE_TITLES={dashboard:'Dashboard',agenda:'Agenda',clientes:'Clientes',orcamentos:'Orçamentos',os:'Ordens de Serviço',fluxo:'Fluxo de Caixa',extrato:'Importar Extrato',receber:'Contas a Receber',pagar:'Contas a Pagar',cartao:'Cartão de Crédito',funcionarios:'Funcionários por OS',equipe:'Diário de Equipe (beta)',estoque:'Estoque',laudos:'Laudos Emitidos',relatorios:'Relatórios',auditoria:'Auditoria',config:'Configurações'};
 function toggleSidebar(force){
   const sb=document.getElementById('sidebar'), bd=document.getElementById('sidebar-backdrop');
   if(!sb)return;
@@ -6027,6 +6036,266 @@ function destacarLinha(tblId, regId){
 // ══════════════════════════════════════════════════════════════
 // FUNCIONÁRIOS POR OS
 // ══════════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════════
+// DIÁRIO DE EQUIPE (BETA) — onde cada um trabalhou em cada dia
+// Base para ratear mão de obra e cartão por OS. Primeiro teste:
+// fechamento de novembro/2026 (conferir com a planilha rateio_os).
+// Tabelas: equipe_membros, diario_equipe (sql/2026-12-07_diario_equipe.sql)
+// ══════════════════════════════════════════════════════════════
+const _DE = { mes:null, ano:null, custos:{} };
+function _deMesAno(){
+  if(!_DE.mes){
+    // Começa no mês anterior (fechamento) — no dia 1º a 10 é o que se fecha
+    const d=new Date(); let m=d.getMonth()+1, a=d.getFullYear();
+    if(d.getDate()<=20){ m--; if(m<1){m=12;a--;} }
+    _DE.mes=m; _DE.ano=a;
+  }
+  return {mes:_DE.mes, ano:_DE.ano};
+}
+function _deMudaMes(delta){
+  const {mes,ano}=_deMesAno(); let m=mes+delta, a=ano;
+  if(m<1){m=12;a--;} if(m>12){m=1;a++;}
+  _DE.mes=m; _DE.ano=a; render_equipe();
+}
+const _DE_FORMAS={MENSAL:'Mensal (salário)',DIARIA:'Diária',ACOMPANHAMENTO:'Só acompanhamento'};
+function _deMembrosAtivos(){ return (D.equipe_membros||[]).filter(m=>m.ativo!==false).sort((a,b)=>(a.ordem||0)-(b.ordem||0)||String(a.nome).localeCompare(String(b.nome))); }
+function _deNomeMembro(id){ const m=(D.equipe_membros||[]).find(x=>String(x.id)===String(id)); return m?m.nome:'?'; }
+function _deDiasMes(mes,ano){ return new Date(ano,mes,0).getDate(); }
+function _deISO(ano,mes,dia){ return `${ano}-${String(mes).padStart(2,'0')}-${String(dia).padStart(2,'0')}`; }
+function _deLancMes(mes,ano){
+  const pre=`${ano}-${String(mes).padStart(2,'0')}-`;
+  return (D.diario_equipe||[]).filter(l=>String(l.data||'').startsWith(pre));
+}
+function _deOSLabel(num){
+  const o=D.os.find(x=>String(x.numero_os)===String(num));
+  return o?`#${num} — ${o.cliente_nome}`:`#${num}`;
+}
+
+// Cálculo do rateio (mesma regra da planilha):
+// cada dia trabalhado vale 1 e é dividido entre as linhas do dia (por peso);
+// FOLGA não conta; SEM OS conta como dia, mas vai para custo geral.
+function _deCalcular(mes,ano){
+  const lanc=_deLancMes(mes,ano);
+  const porMembroDia={};
+  lanc.forEach(l=>{ const k=l.membro_id+'|'+l.data; (porMembroDia[k]=porMembroDia[k]||[]).push(l); });
+  const dias={}; // membro_id -> {total, porOS:{num|'SEM OS': dias}}
+  Object.values(porMembroDia).forEach(linhas=>{
+    const trab=linhas.filter(l=>l.situacao!=='FOLGA');
+    if(!trab.length) return;
+    const somaPeso=trab.reduce((a,l)=>a+(Number(l.peso)||1),0);
+    const mid=linhas[0].membro_id;
+    const d=dias[mid]=dias[mid]||{total:0,porOS:{}};
+    d.total+=1;
+    trab.forEach(l=>{
+      const chave=l.situacao==='OS'&&l.os_numero!=null?String(l.os_numero):'SEM OS';
+      d.porOS[chave]=(d.porOS[chave]||0)+(Number(l.peso)||1)/somaPeso;
+    });
+  });
+  return dias;
+}
+
+// Custo do mês de cada membro para o rateio (beta: informado na tela).
+// Diária → valor da diária × dias; Mensal → informado (padrão: valor de referência).
+function _deCustoMembro(m, diasTotal){
+  const k=m.id;
+  if(_DE.custos[k]!=null && _DE.custos[k]!=='') return Number(_DE.custos[k])||0;
+  if(m.forma_pagamento==='DIARIA') return (Number(m.valor_referencia)||0)*diasTotal;
+  if(m.forma_pagamento==='MENSAL') return Number(m.valor_referencia)||0;
+  return 0;
+}
+function _deSetCusto(id,v){ _DE.custos[id]=v; _deRenderFechamento(); }
+
+function render_equipe(){
+  const c=document.getElementById('content');
+  const {mes,ano}=_deMesAno();
+  if(D._diario_sem_tabela){
+    c.innerHTML=`<div class="card">${alertaBox('warning','<b>Diário de Equipe (beta)</b> — as tabelas ainda não foram criadas no banco. Rode o arquivo <code>sql/2026-12-07_diario_equipe.sql</code> no SQL Editor do Supabase.')}</div>`;
+    return;
+  }
+  const membros=_deMembrosAtivos();
+  const osOpc=D.os.filter(o=>!o.arquivada).sort((a,b)=>(Number(b.numero_os)||0)-(Number(a.numero_os)||0))
+    .map(o=>`<option value="${o.numero_os}">#${o.numero_os} — ${esc(o.cliente_nome)} (${esc(o.servico||'')})</option>`).join('');
+  c.innerHTML=`
+  <div class="card" style="margin-bottom:16px;border:2px dashed var(--amarelo,#E0A800)">
+    <div class="card-title">👷 Diário de Equipe <span class="badge badge-amarelo" style="margin-left:8px">BETA</span></div>
+    <p class="text-sm text-muted" style="margin:-4px 0 10px">Ferramenta em teste. Lance onde cada um trabalhou em cada dia; o sistema conta os dias por OS e mostra o rateio da mão de obra e com quem estava o cartão. <b>Primeiro teste: fechamento de novembro/2026</b> — confira os números com a planilha antes de usar no resultado das OS. Por enquanto <b>não lança nada</b> no fluxo de caixa.</p>
+    <div class="filters" style="align-items:center;gap:10px">
+      <button class="btn btn-sm btn-outline" onclick="_deMudaMes(-1)">◀</button>
+      <b style="min-width:150px;text-align:center">${MESES[mes]}/${ano}</b>
+      <button class="btn btn-sm btn-outline" onclick="_deMudaMes(1)">▶</button>
+      <button class="btn btn-sm btn-outline" style="margin-left:auto" onclick="_deModalMembros()">👥 Equipe (${membros.length})</button>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:16px">
+    <div class="card-title">➕ Lançar dia</div>
+    <div class="form-grid">
+      <div class="form-group"><label>Data</label><input type="date" id="de-data" value="${hoje()}"></div>
+      <div class="form-group"><label>Situação</label>
+        <select id="de-sit" onchange="document.getElementById('de-os-wrap').style.display=this.value==='OS'?'':'none'">
+          <option value="OS">Trabalhou em OS</option><option value="SEM_OS">Trabalhou sem OS</option><option value="FOLGA">Folga / falta / feriado</option>
+        </select></div>
+      <div class="form-group span2" id="de-os-wrap"><label>OS</label>
+        <input type="text" id="de-os-busca" placeholder="Filtrar por cliente ou número..." oninput="_deFiltraOS()" style="margin-bottom:6px">
+        <select id="de-os">${osOpc}</select>
+        <div class="text-xs text-muted" style="margin-top:4px">Dia em duas OS? Lance duas vezes, uma para cada OS (o dia é dividido igualmente; use o peso para dividir diferente).</div></div>
+      <div class="form-group"><label>Peso <span class="text-muted" style="font-weight:400">(opcional)</span></label><input type="number" id="de-peso" value="1" step="0.5" min="0.1"></div>
+      <div class="form-group span2"><label>Quem</label>
+        <div style="display:flex;flex-wrap:wrap;gap:12px">${membros.map(m=>`<label style="display:flex;align-items:center;gap:6px;font-weight:400;cursor:pointer"><input type="checkbox" class="de-quem" value="${m.id}"> ${esc(m.nome)}</label>`).join('')||'<span class="text-muted">Cadastre a equipe primeiro.</span>'}</div></div>
+      <div class="form-group"><label>Cartão estava com</label>
+        <select id="de-cartao"><option value="">— ninguém / não sei —</option>${membros.map(m=>`<option value="${m.id}">${esc(m.nome)}</option>`).join('')}</select></div>
+    </div>
+    <div style="text-align:right;margin-top:8px"><button class="btn btn-primary" onclick="_deSalvarDia()">${icon('plus',16)} Lançar</button></div>
+  </div>
+
+  <div class="card" style="margin-bottom:16px"><div class="card-title">📅 Calendário do mês</div><div id="de-cal"></div></div>
+  <div class="card" style="margin-bottom:16px"><div class="card-title">⚖️ Fechamento — dias e mão de obra por OS</div><div id="de-fech"></div></div>
+  <div class="card" style="margin-bottom:16px"><div class="card-title">💳 Cartão — OS de cada dia</div>
+    <p class="text-xs text-muted" style="margin:-4px 0 8px">Use para escolher a OS de cada compra ao lançar a fatura.</p><div id="de-cart"></div></div>
+  <div class="card"><div class="card-title">📋 Lançamentos do mês</div><div id="de-lista"></div></div>`;
+  _deRenderCalendario(); _deRenderFechamento(); _deRenderCartao(); _deRenderLista();
+}
+function _deFiltraOS(){
+  const t=(document.getElementById('de-os-busca').value||'').toLowerCase();
+  const sel=document.getElementById('de-os'); let primeiro=null;
+  [...sel.options].forEach(o=>{ const ok=!t||o.text.toLowerCase().includes(t); o.hidden=!ok; if(ok&&primeiro===null) primeiro=o.value; });
+  if(primeiro!==null && sel.selectedOptions[0]?.hidden) sel.value=primeiro;
+}
+async function _deSalvarDia(){
+  const data=document.getElementById('de-data').value;
+  const situacao=document.getElementById('de-sit').value;
+  const os=situacao==='OS'?parseInt(document.getElementById('de-os').value):null;
+  const peso=parseFloat(document.getElementById('de-peso').value)||1;
+  const cartao=document.getElementById('de-cartao').value;
+  const quem=[...document.querySelectorAll('.de-quem:checked')].map(x=>parseInt(x.value));
+  if(!data||!quem.length){ alert('Informe a data e quem.'); return; }
+  if(situacao==='OS'&&!os){ alert('Escolha a OS.'); return; }
+  let erros=0;
+  for(const mid of quem){
+    const ok=await sbInsert('diario_equipe',{data,membro_id:mid,situacao,os_numero:os,peso,com_cartao:String(mid)===String(cartao)});
+    if(!ok) erros++;
+  }
+  if(erros) alert(`${erros} lançamento(s) não foram gravados.`);
+  // Mantém o mês do lançamento na tela
+  _DE.mes=parseInt(data.slice(5,7)); _DE.ano=parseInt(data.slice(0,4));
+  await carregarTudo(); render_equipe();
+}
+async function _deExcluir(id){
+  if(!confirm('Excluir este lançamento do diário?')) return;
+  const ok=await sbDelete('diario_equipe','id',id);
+  if(ok!==false){ await carregarTudo(); render_equipe(); }
+}
+async function _deToggleCartao(id,valor){
+  await sbUpdate('diario_equipe',{com_cartao:valor},'id',id);
+  await carregarTudo(); render_equipe();
+}
+
+function _deRenderCalendario(){
+  const {mes,ano}=_deMesAno(); const membros=_deMembrosAtivos();
+  const lanc=_deLancMes(mes,ano); const hj=hoje(); const nd=_deDiasMes(mes,ano);
+  const dias=[]; for(let d=1; d<=nd; d++){ const iso=_deISO(ano,mes,d); const dw=new Date(ano,mes-1,d).getDay(); if(dw!==0&&dw!==6) dias.push({iso,d,dw}); }
+  const DS=['D','S','T','Q','Q','S','S'];
+  let pend=0;
+  const linhas=membros.map(m=>{
+    const cels=dias.map(x=>{
+      const ls=lanc.filter(l=>String(l.membro_id)===String(m.id)&&l.data===x.iso);
+      let txt='', bg='', tit='';
+      if(ls.length){
+        txt=ls.map(l=>l.situacao==='FOLGA'?'F':l.situacao==='SEM_OS'?'S/OS':l.os_numero).join('+');
+        bg=ls.every(l=>l.situacao==='FOLGA')?'#F0F0F0':'var(--verde-bg)';
+        if(ls.some(l=>l.com_cartao)) txt+=' 💳';
+        tit=ls.map(l=>l.situacao==='OS'?_deOSLabel(l.os_numero):l.situacao).join(' / ');
+      } else if(x.iso<=hj){ bg='var(--vermelho-bg)'; txt='!'; tit='Sem lançamento'; pend++; }
+      return `<td title="${esc(tit)}" style="background:${bg};text-align:center;font-size:11px;padding:4px 3px;white-space:nowrap">${esc(txt)}</td>`;
+    }).join('');
+    return `<tr><td style="white-space:nowrap;font-weight:600">${esc(m.nome)}</td>${cels}</tr>`;
+  }).join('');
+  document.getElementById('de-cal').innerHTML=`
+    ${pend?alertaBox('warning',`<b>${pend}</b> dia(s) útil(eis) já passados sem lançamento (em vermelho). Feriado ou falta: lance como Folga.`):alertaBox('info','Todos os dias úteis até hoje estão lançados.')}
+    <div class="table-wrap"><table style="font-size:12px"><thead><tr><th></th>${dias.map(x=>`<th style="text-align:center;padding:4px 3px">${x.d}<br><span class="text-muted">${DS[x.dw]}</span></th>`).join('')}</tr></thead><tbody>${linhas}</tbody></table></div>
+    <div class="text-xs text-muted" style="margin-top:6px">Número = OS · F = folga · S/OS = trabalhou sem OS · 💳 = estava com o cartão · passe o mouse para ver o cliente.</div>`;
+}
+
+function _deRenderFechamento(){
+  const el=document.getElementById('de-fech'); if(!el) return;
+  const {mes,ano}=_deMesAno(); const membros=_deMembrosAtivos();
+  const dias=_deCalcular(mes,ano);
+  const chaves=new Set(); Object.values(dias).forEach(d=>Object.keys(d.porOS).forEach(k=>chaves.add(k)));
+  const ordem=[...chaves].filter(k=>k!=='SEM OS').sort((a,b)=>Number(a)-Number(b)); if(chaves.has('SEM OS')) ordem.push('SEM OS');
+  if(!ordem.length){ el.innerHTML='<p class="text-muted text-sm">Nenhum dia lançado neste mês.</p>'; return; }
+  const custo={}, diaria={};
+  membros.forEach(m=>{ const t=dias[m.id]?.total||0; custo[m.id]=_deCustoMembro(m,t); diaria[m.id]=t>0?custo[m.id]/t:0; });
+  const totOS={};
+  ordem.forEach(k=>{ totOS[k]=membros.reduce((a,m)=>a+(dias[m.id]?.porOS[k]||0)*diaria[m.id],0); });
+  const fmtD=v=>v?(Math.round(v*100)/100).toLocaleString('pt-BR'):'';
+  el.innerHTML=`
+    <div class="table-wrap" style="margin-bottom:12px"><table><thead><tr><th>Funcionário</th><th>Forma</th><th class="td-num">Dias trab.</th><th class="td-num">Custo do mês</th><th class="td-num">Custo/dia</th></tr></thead><tbody>
+    ${membros.map(m=>{ const t=dias[m.id]?.total||0; const editavel=m.forma_pagamento!=='ACOMPANHAMENTO';
+      return `<tr><td>${esc(m.nome)}</td><td><span class="text-xs">${esc(_DE_FORMAS[m.forma_pagamento]||m.forma_pagamento||'')}</span></td><td class="td-num">${fmtD(t)}</td>
+      <td class="td-num">${editavel?`<input type="number" step="0.01" style="width:120px;text-align:right" value="${custo[m.id]||''}" onchange="_deSetCusto(${m.id},this.value)">`:'<span class="text-muted">—</span>'}</td>
+      <td class="td-num">${diaria[m.id]?fmtBRL(diaria[m.id]):'—'}</td></tr>`;}).join('')}
+    </tbody></table></div>
+    <p class="text-xs text-muted" style="margin:-4px 0 10px">Beta: o custo do mês é digitado aqui (não fica salvo). Diária = valor da diária × dias. Na próxima etapa ele virá dos pagamentos com competência no fluxo de caixa.</p>
+    <div class="table-wrap"><table><thead><tr><th>OS</th>${membros.map(m=>`<th class="td-num">${esc(m.nome)}<br><span class="text-muted" style="font-weight:400">dias</span></th>`).join('')}<th class="td-num">Mão de obra</th></tr></thead><tbody>
+    ${ordem.map(k=>`<tr><td>${k==='SEM OS'?'<b>SEM OS</b> <span class="text-muted">(custo geral)</span>':esc(_deOSLabel(k))}</td>${membros.map(m=>`<td class="td-num">${fmtD(dias[m.id]?.porOS[k]||0)}</td>`).join('')}<td class="td-num"><b>${fmtBRL(totOS[k])}</b></td></tr>`).join('')}
+    <tr style="font-weight:700"><td>TOTAL</td>${membros.map(m=>`<td class="td-num">${fmtD(dias[m.id]?.total||0)}</td>`).join('')}<td class="td-num">${fmtBRL(Object.values(totOS).reduce((a,b)=>a+b,0))}</td></tr>
+    </tbody></table></div>`;
+}
+
+function _deRenderCartao(){
+  const {mes,ano}=_deMesAno();
+  const lanc=_deLancMes(mes,ano);
+  const porDia={};
+  lanc.filter(l=>l.com_cartao).forEach(l=>{ (porDia[l.data]=porDia[l.data]||{quem:new Set(),os:new Set()}); porDia[l.data].quem.add(_deNomeMembro(l.membro_id)); });
+  // OS do dia de quem estava com o cartão
+  lanc.forEach(l=>{ if(porDia[l.data] && porDia[l.data].quem.has(_deNomeMembro(l.membro_id))) porDia[l.data].os.add(l.situacao==='OS'?_deOSLabel(l.os_numero):(l.situacao==='SEM_OS'?'SEM OS':'FOLGA')); });
+  const dias=Object.keys(porDia).sort();
+  document.getElementById('de-cart').innerHTML=dias.length?`<div class="table-wrap"><table><thead><tr><th>Dia</th><th>Com o cartão</th><th>OS</th></tr></thead><tbody>
+    ${dias.map(d=>{const os=[...porDia[d].os]; return `<tr><td>${fmtData(d)}</td><td>${esc([...porDia[d].quem].join(', '))}</td><td>${os.map(esc).join('<br>')}${os.length>1?' <span class="badge badge-amarelo">escolher na compra</span>':''}</td></tr>`;}).join('')}
+    </tbody></table></div>`:'<p class="text-muted text-sm">Nenhum dia com cartão marcado neste mês.</p>';
+}
+
+function _deRenderLista(){
+  const {mes,ano}=_deMesAno();
+  const lanc=_deLancMes(mes,ano).sort((a,b)=>(a.data||'').localeCompare(b.data||'')||_deNomeMembro(a.membro_id).localeCompare(_deNomeMembro(b.membro_id)));
+  document.getElementById('de-lista').innerHTML=lanc.length?`<div class="table-wrap"><table><thead><tr><th>Data</th><th>Funcionário</th><th>Situação</th><th class="td-num">Peso</th><th>Cartão</th><th></th></tr></thead><tbody>
+    ${lanc.map(l=>`<tr><td>${fmtData(l.data)}</td><td>${esc(_deNomeMembro(l.membro_id))}</td>
+      <td>${l.situacao==='OS'?esc(_deOSLabel(l.os_numero)):l.situacao==='SEM_OS'?'<span class="badge badge-cinza">SEM OS</span>':'<span class="badge badge-cinza">FOLGA</span>'}</td>
+      <td class="td-num">${Number(l.peso)||1}</td>
+      <td><input type="checkbox" ${l.com_cartao?'checked':''} onchange="_deToggleCartao(${l.id},this.checked)"></td>
+      <td><button class="btn btn-sm btn-danger btn-icon" title="Excluir" onclick="_deExcluir(${l.id})">${icon('close',16)}</button></td></tr>`).join('')}
+    </tbody></table></div>`:'<p class="text-muted text-sm">Nenhum lançamento neste mês.</p>';
+}
+
+function _deModalMembros(){
+  const ms=(D.equipe_membros||[]).slice().sort((a,b)=>(a.ordem||0)-(b.ordem||0));
+  abrirModal('👥 Equipe do Diário (beta)',`
+    <div class="table-wrap" style="margin-bottom:14px"><table><thead><tr><th>Nome</th><th>Forma de pagamento</th><th class="td-num">Valor ref.</th><th>Ativo</th></tr></thead><tbody>
+    ${ms.map(m=>`<tr><td><input type="text" value="${esc(m.nome)}" onchange="_deAtualizaMembro(${m.id},{nome:this.value})"></td>
+      <td><select onchange="_deAtualizaMembro(${m.id},{forma_pagamento:this.value})">${Object.entries(_DE_FORMAS).map(([k,v])=>`<option value="${k}" ${m.forma_pagamento===k?'selected':''}>${v}</option>`).join('')}</select></td>
+      <td class="td-num"><input type="number" step="0.01" style="width:110px;text-align:right" value="${m.valor_referencia??''}" onchange="_deAtualizaMembro(${m.id},{valor_referencia:this.value===''?null:parseFloat(this.value)})"></td>
+      <td><input type="checkbox" ${m.ativo!==false?'checked':''} onchange="_deAtualizaMembro(${m.id},{ativo:this.checked})"></td></tr>`).join('')}
+    </tbody></table></div>
+    <p class="text-xs text-muted">Valor ref.: salário (mensal) ou valor da diária. "Só acompanhamento" entra no diário mas não gera custo.</p>
+    <hr class="divider"><div style="font-weight:600;margin-bottom:8px;font-size:13px">Adicionar</div>
+    <div class="form-grid">
+      <div class="form-group"><label>Nome</label><input type="text" id="dm-nome"></div>
+      <div class="form-group"><label>Forma</label><select id="dm-forma">${Object.entries(_DE_FORMAS).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></div>
+      <div class="form-group"><label>Valor ref. (R$)</label><input type="number" id="dm-valor" step="0.01"></div>
+    </div>`,
+  `<button class="btn btn-outline" onclick="fecharModal();render_equipe()">Fechar</button><button class="btn btn-primary" onclick="_deAddMembro()">${icon('plus',16)} Adicionar</button>`);
+}
+async function _deAtualizaMembro(id,dados){
+  const ok=await sbUpdate('equipe_membros',dados,'id',id);
+  if(ok){ const m=D.equipe_membros.find(x=>x.id===id); if(m) Object.assign(m,dados); }
+}
+async function _deAddMembro(){
+  const nome=document.getElementById('dm-nome').value.trim(); if(!nome){ alert('Informe o nome.'); return; }
+  const v=document.getElementById('dm-valor').value;
+  const ok=await sbInsert('equipe_membros',{nome,forma_pagamento:document.getElementById('dm-forma').value,valor_referencia:v===''?null:parseFloat(v),ativo:true,ordem:((D.equipe_membros||[]).length+1)*10});
+  if(ok){ await carregarTudo(); _deModalMembros(); }
+}
+
 function render_funcionarios(){
   const total=D.funcionarios_os.reduce((a,f)=>a+Number(f.valor),0);
   const osAtivas=D.os.filter(o=>['EM EXECUÇÃO','A EXECUTAR'].includes(o.status));
