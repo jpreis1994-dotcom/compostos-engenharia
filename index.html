@@ -1210,6 +1210,7 @@ const _COLUNAS_ESSENCIAIS = {
   laudos_emitidos:      ['empresa','vencimento','os_numero'],
   ordens_servico:       ['servicos_itens','arquivada'],
   contas_receber:       ['valor_recebido'],
+  fluxo_caixa:          ['competencia','rateio_id'],
 };
 function _avisoColunaEssencial(tabela, coluna){
   alert(`⚠️ O banco de dados está sem a coluna "${coluna}" na tabela "${tabela}".\n\n`+
@@ -6147,6 +6148,9 @@ function _deCalcular(mes,ano){
 function _deCustoMembro(m, diasTotal){
   const k=m.id;
   if(_DE.custos[k]!=null && _DE.custos[k]!=='') return Number(_DE.custos[k])||0;
+  // Pagamentos já lançados com esta competência (pelo botão do Diário) mandam
+  { const {mes,ano}=_deMesAno(); const pg=_dePagamentosDoMes(mes,ano,m.id);
+    if(pg.length) return pg.reduce((a,f)=>a+Number(f.valor||0),0); }
   if(m.forma_pagamento==='DIARIA') return (Number(m.valor_referencia)||0)*diasTotal;
   if(m.forma_pagamento==='MENSAL') return Number(m.valor_referencia)||0;
   return 0;
@@ -6199,10 +6203,12 @@ function render_equipe(){
 
   <div class="card" style="margin-bottom:16px"><div class="card-title">📅 Calendário do mês</div><div id="de-cal"></div></div>
   <div class="card" style="margin-bottom:16px"><div class="card-title">⚖️ Fechamento — dias e mão de obra por OS</div><div id="de-fech"></div></div>
+  <div class="card" style="margin-bottom:16px"><div class="card-title">💸 Pagamentos desta competência</div>
+    <p class="text-xs text-muted" style="margin:-4px 0 8px">Lançados pelo botão "Lançar pagamento" do fechamento — cada um vira uma linha por OS no Fluxo de Caixa. Estornar apaga todas as linhas daquele pagamento.</p><div id="de-pag"></div></div>
   <div class="card" style="margin-bottom:16px"><div class="card-title">💳 Cartão — OS de cada dia</div>
     <p class="text-xs text-muted" style="margin:-4px 0 8px">Na tela do Cartão, compra lançada <b>sem OS</b> pega a OS do dia daqui; dia com várias OS divide a compra em partes iguais. Escolhendo a OS na compra, vale a escolhida.</p><div id="de-cart"></div></div>
   <div class="card"><div class="card-title">📋 Lançamentos do mês</div><div id="de-lista"></div></div>`;
-  _deRenderCalendario(); _deRenderFechamento(); _deRenderCartao(); _deRenderLista();
+  _deRenderCalendario(); _deRenderFechamento(); _deRenderPagamentos(); _deRenderCartao(); _deRenderLista();
 }
 function _deFiltraOS(){
   const t=(document.getElementById('de-os-busca').value||'').toLowerCase();
@@ -6278,13 +6284,14 @@ function _deRenderFechamento(){
   ordem.forEach(k=>{ totOS[k]=membros.reduce((a,m)=>a+(dias[m.id]?.porOS[k]||0)*diaria[m.id],0); });
   const fmtD=v=>v?(Math.round(v*100)/100).toLocaleString('pt-BR'):'';
   el.innerHTML=`
-    <div class="table-wrap" style="margin-bottom:12px"><table><thead><tr><th>Funcionário</th><th>Forma</th><th class="td-num">Dias trab.</th><th class="td-num">Custo do mês</th><th class="td-num">Custo/dia</th></tr></thead><tbody>
+    <div class="table-wrap" style="margin-bottom:12px"><table><thead><tr><th>Funcionário</th><th>Forma</th><th class="td-num">Dias trab.</th><th class="td-num">Custo do mês</th><th class="td-num">Custo/dia</th><th></th></tr></thead><tbody>
     ${membros.map(m=>{ const t=dias[m.id]?.total||0; const editavel=m.forma_pagamento!=='ACOMPANHAMENTO';
       return `<tr><td>${esc(m.nome)}</td><td><span class="text-xs">${esc(_DE_FORMAS[m.forma_pagamento]||m.forma_pagamento||'')}</span></td><td class="td-num">${fmtD(t)}</td>
-      <td class="td-num">${editavel?`<input type="number" step="0.01" style="width:120px;text-align:right" value="${custo[m.id]||''}" onchange="_deSetCusto(${m.id},this.value)">`:'<span class="text-muted">—</span>'}</td>
-      <td class="td-num">${diaria[m.id]?fmtBRL(diaria[m.id]):'—'}</td></tr>`;}).join('')}
+      <td class="td-num">${!editavel?'<span class="text-muted">—</span>':(_dePagamentosDoMes(_deMesAno().mes,_deMesAno().ano,m.id).length&&(_DE.custos[m.id]==null||_DE.custos[m.id]==='')?`<b>${fmtBRL(custo[m.id])}</b><div class="text-xs text-muted">pago na competência</div>`:`<input type="number" step="0.01" style="width:120px;text-align:right" value="${custo[m.id]||''}" onchange="_deSetCusto(${m.id},this.value)">`)}</td>
+      <td class="td-num">${diaria[m.id]?fmtBRL(diaria[m.id]):'—'}</td>
+      <td>${editavel?`<button class="btn btn-sm btn-primary" onclick="_deModalPagamento(${m.id})">💸 Lançar pagamento</button>`:''}</td></tr>`;}).join('')}
     </tbody></table></div>
-    <p class="text-xs text-muted" style="margin:-4px 0 10px">Beta: o custo do mês é digitado aqui (não fica salvo). Diária = valor da diária × dias. Na próxima etapa ele virá dos pagamentos com competência no fluxo de caixa.</p>
+    <p class="text-xs text-muted" style="margin:-4px 0 10px">Custo do mês: soma dos pagamentos lançados com esta competência (botão 💸). Enquanto não houver pagamento, vale o valor de referência ou o que você digitar aqui (não fica salvo). Diária = valor da diária × dias.</p>
     <div class="table-wrap"><table><thead><tr><th>OS</th>${membros.map(m=>`<th class="td-num">${esc(m.nome)}<br><span class="text-muted" style="font-weight:400">dias</span></th>`).join('')}<th class="td-num">Mão de obra</th></tr></thead><tbody>
     ${ordem.map(k=>`<tr><td>${k==='SEM OS'?'<b>SEM OS</b> <span class="text-muted">(custo geral)</span>':esc(_deOSLabel(k))}</td>${membros.map(m=>`<td class="td-num">${fmtD(dias[m.id]?.porOS[k]||0)}</td>`).join('')}<td class="td-num"><b>${fmtBRL(totOS[k])}</b></td></tr>`).join('')}
     <tr style="font-weight:700"><td>TOTAL</td>${membros.map(m=>`<td class="td-num">${fmtD(dias[m.id]?.total||0)}</td>`).join('')}<td class="td-num">${fmtBRL(Object.values(totOS).reduce((a,b)=>a+b,0))}</td></tr>
@@ -6343,6 +6350,105 @@ function _dePDF(){
   <button class="noprint" onclick="window.print()" style="margin-top:18px;padding:10px 16px;font-size:14px;background:#1A3C5E;color:#fff;border:none;border-radius:6px;cursor:pointer">🖨️ Imprimir / Salvar PDF</button>
   </body></html>`);
   w.document.close();
+}
+
+// ── Pagamento ao pessoal com rateio pelo diário (beta) ──
+// Cada pagamento vira várias linhas de DESPESA no fluxo (uma por OS), com a
+// mesma "competencia" (AAAA-MM) e o mesmo "rateio_id" — para estornar junto.
+function _dePagamentosDoMes(mes,ano,mid){
+  const comp=`${ano}-${String(mes).padStart(2,'0')}`;
+  return (D.fluxo||[]).filter(f=>f.tipo==='DESPESA' && f.competencia===comp && f.rateio_id && (mid==null || String(f.rateio_id).split(':')[1]===String(mid)));
+}
+function _deCatFuncionario(m){
+  const cats=categoriasDespesa().filter(c=>_nomeNorm(_partesCat(c).categoria).startsWith('FUNCIONAR'));
+  const toks=String(m.nome||'').split(/\s+/).map(t=>_nomeNorm(t));
+  // Prefere o sobrenome/apelido mais específico (ex: "José Wemerson" → Wemerson)
+  for(const t of toks.slice().reverse()){ const c=cats.find(c=>_nomeNorm(_partesCat(c).subcategoria||'')===t); if(c) return {cats, sug:c}; }
+  return {cats, sug:cats[0]||'FUNCIONÁRIO'};
+}
+// Divide o valor pela proporção de dias de cada OS (centavos: maior resto)
+function _deDividirPorDias(valor, porOS, total){
+  const chaves=Object.keys(porOS).filter(k=>porOS[k]>0);
+  const cent=Math.round(valor*100);
+  const brutos=chaves.map(k=>({k, exato:cent*porOS[k]/total}));
+  brutos.forEach(b=>b.c=Math.floor(b.exato));
+  let resto=cent-brutos.reduce((a,b)=>a+b.c,0);
+  brutos.slice().sort((a,b)=>(b.exato-b.c)-(a.exato-a.c)).forEach(b=>{ if(resto>0){ b.c++; resto--; } });
+  return brutos.map(b=>({chave:b.k, dias:porOS[b.k], valor:b.c/100}));
+}
+function _deModalPagamento(mid){
+  const m=(D.equipe_membros||[]).find(x=>String(x.id)===String(mid)); if(!m) return;
+  const {mes,ano}=_deMesAno();
+  const {cats, sug}=_deCatFuncionario(m);
+  abrirModal(`💸 Lançar pagamento — ${m.nome} (beta)`,`
+    ${alertaBox('info','O valor é dividido entre as OS pelos dias do Diário na <b>competência</b> escolhida e lançado no Fluxo de Caixa como despesa, uma linha por OS. A parte de dias <b>sem OS</b> vai como despesa indireta.')}
+    <div class="form-grid">
+      <div class="form-group"><label>Data do pagamento</label><input type="date" id="pg-d-data" value="${hoje()}"></div>
+      <div class="form-group"><label>Competência (mês trabalhado)</label><input type="month" id="pg-d-comp" value="${ano}-${String(mes).padStart(2,'0')}" onchange="_dePrevPagamento(${m.id})"></div>
+      <div class="form-group"><label>Valor (R$)</label><input type="number" id="pg-d-valor" step="0.01" min="0" oninput="_dePrevPagamento(${m.id})"></div>
+      <div class="form-group"><label>Tipo</label><select id="pg-d-tipo"><option>Salário</option><option>Adiantamento</option><option>Diárias</option><option>Outro</option></select></div>
+      <div class="form-group span2"><label>Categoria</label><select id="pg-d-cat">${cats.map(c=>`<option ${c===sug?'selected':''}>${esc(c)}</option>`).join('')}</select></div>
+      <div class="form-group span2"><label>Observação <span class="text-muted" style="font-weight:400">(opcional)</span></label><input type="text" id="pg-d-obs"></div>
+    </div>
+    <div id="pg-d-prev" style="margin-top:10px"></div>`,
+  `<button class="btn btn-outline" onclick="fecharModal()">Cancelar</button><button class="btn btn-primary" onclick="_deLancarPagamento(${m.id})">Lançar no Fluxo</button>`);
+  _dePrevPagamento(m.id);
+}
+function _dePrevPagamento(mid){
+  const el=document.getElementById('pg-d-prev'); if(!el) return;
+  const comp=document.getElementById('pg-d-comp').value; const valor=parseFloat(document.getElementById('pg-d-valor').value)||0;
+  if(!comp){ el.innerHTML=''; return; }
+  const [a,mm]=comp.split('-').map(Number);
+  const d=_deCalcular(mm,a)[mid];
+  if(!d||!d.total){ el.innerHTML=alertaBox('warning',`Nenhum dia trabalhado no Diário em ${MESES[mm]}/${a}. Se lançar, vai inteiro como despesa indireta (sem OS).`); return; }
+  const partes=_deDividirPorDias(valor,d.porOS,d.total);
+  el.innerHTML=`<div class="table-wrap"><table><thead><tr><th>OS</th><th class="td-num">Dias</th><th class="td-num">%</th><th class="td-num">Valor</th></tr></thead><tbody>
+    ${partes.map(p=>`<tr><td>${p.chave==='SEM OS'?'<b>SEM OS</b> <span class="text-muted">(indireta)</span>':esc(_deOSLabel(p.chave))}</td><td class="td-num">${(Math.round(p.dias*100)/100).toLocaleString('pt-BR')}</td><td class="td-num">${(p.dias/d.total*100).toFixed(1)}%</td><td class="td-num">${fmtBRL(p.valor)}</td></tr>`).join('')}
+    <tr style="font-weight:700"><td>TOTAL</td><td class="td-num">${(Math.round(d.total*100)/100).toLocaleString('pt-BR')}</td><td class="td-num">100%</td><td class="td-num">${fmtBRL(partes.reduce((s,p)=>s+p.valor,0))}</td></tr></tbody></table></div>`;
+}
+async function _deLancarPagamento(mid){
+  const m=(D.equipe_membros||[]).find(x=>String(x.id)===String(mid)); if(!m) return;
+  const data=document.getElementById('pg-d-data').value, comp=document.getElementById('pg-d-comp').value;
+  const valor=parseFloat(document.getElementById('pg-d-valor').value)||0;
+  const tipo=document.getElementById('pg-d-tipo').value, categoria=document.getElementById('pg-d-cat').value;
+  const obsExtra=document.getElementById('pg-d-obs').value.trim();
+  if(!data||!comp||!valor){ alert('Informe data, competência e valor.'); return; }
+  const [a,mm]=comp.split('-').map(Number);
+  const d=_deCalcular(mm,a)[mid];
+  const partes=(d&&d.total)?_deDividirPorDias(valor,d.porOS,d.total):[{chave:'SEM OS',dias:0,valor}];
+  if(!confirm(`Lançar ${fmtBRL(valor)} de ${m.nome} (competência ${String(mm).padStart(2,'0')}/${a}) em ${partes.length} linha(s) no Fluxo de Caixa?`)) return;
+  const rateio_id=`DE:${mid}:${Date.now()}`;
+  let erros=0;
+  for(const p of partes){
+    const semOS=p.chave==='SEM OS';
+    const ok=await sbInsert('fluxo_caixa',{
+      data_movimento:data, cliente:m.nome, tipo:'DESPESA', categoria, valor:p.valor,
+      mes:parseInt(data.slice(5,7)), ano:parseInt(data.slice(0,4)),
+      os_id: semOS?null:parseInt(p.chave), classificacao: semOS?'indireta':null,
+      forma_conta:'conta', competencia:comp, rateio_id,
+      observacao:`${tipo} ${m.nome} — competência ${String(mm).padStart(2,'0')}/${a} — rateio diário (${(Math.round(p.dias*100)/100).toLocaleString('pt-BR')} de ${d?(Math.round(d.total*100)/100).toLocaleString('pt-BR'):0} dias)${obsExtra?' — '+obsExtra:''}`
+    });
+    if(!ok){ erros++; break; }
+  }
+  if(erros) alert('Parou no meio — confira no Fluxo de Caixa o que foi lançado (pode estornar pelo Diário).');
+  fecharModal(); await carregarTudo(); render_equipe();
+}
+async function _deEstornarPagamento(rid){
+  const linhas=(D.fluxo||[]).filter(f=>f.rateio_id===rid);
+  if(!confirm(`Estornar este pagamento? Apaga ${linhas.length} linha(s) do Fluxo de Caixa (${fmtBRL(linhas.reduce((s,f)=>s+Number(f.valor||0),0))}).`)) return;
+  const ok=await sbDelete('fluxo_caixa','rateio_id',rid);
+  if(ok){ await carregarTudo(); render_equipe(); }
+}
+function _deRenderPagamentos(){
+  const el=document.getElementById('de-pag'); if(!el) return;
+  const {mes,ano}=_deMesAno();
+  const linhas=_dePagamentosDoMes(mes,ano,null);
+  const grupos={}; linhas.forEach(f=>{ (grupos[f.rateio_id]=grupos[f.rateio_id]||[]).push(f); });
+  const lst=Object.entries(grupos).sort((a,b)=>(a[1][0].data_movimento||'').localeCompare(b[1][0].data_movimento||''));
+  el.innerHTML=lst.length?`<div class="table-wrap"><table><thead><tr><th>Data</th><th>Funcionário</th><th>Categoria</th><th class="td-num">Linhas</th><th class="td-num">Valor</th><th></th></tr></thead><tbody>
+    ${lst.map(([rid,fs])=>`<tr><td>${fmtData(fs[0].data_movimento)}</td><td>${esc(fs[0].cliente||'')}</td><td class="text-xs">${esc(fs[0].categoria||'')}${fs[0].subcategoria?' › '+esc(fs[0].subcategoria):''}</td><td class="td-num">${fs.length}</td><td class="td-num">${fmtBRL(fs.reduce((s,f)=>s+Number(f.valor||0),0))}</td>
+      <td><button class="btn btn-sm btn-outline" onclick="_deEstornarPagamento('${esc(rid)}')">↩ Estornar</button></td></tr>`).join('')}
+    </tbody></table></div>`:'<p class="text-muted text-sm">Nenhum pagamento lançado com esta competência ainda.</p>';
 }
 
 function _deModalMembros(){
