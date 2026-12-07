@@ -7171,12 +7171,17 @@ function _extOpcoes(){
 }
 function _extSelCat(i){
   const s=EXT.sugs[i], o=_extOpcoes();
-  let html=`<option value="">— escolher —</option>`+o[s.tipo];
-  if(s.categoria && !html.includes(`value="${esc(s.categoria)}"`)) html+=`<option value="${esc(s.categoria)}">${esc(s.categoria)}</option>`;
+  if(s.categoria==='__BOLETOS__')
+    return `<div class="text-xs text-muted" style="width:210px">Pelas OS de cada boleto (dividido pelos serviços da OS quando ela tem mais de um)<input type="hidden" id="ext-cat-${i}" value="__BOLETOS__"></div>`;
+  let html=`<option value="">— escolher —</option>`;
+  if(s.tipo==='RECEITA') html+=`<option value="__OS__">↳ Pelos serviços da OS escolhida</option>`;
+  html+=o[s.tipo];
+  if(s.categoria && s.categoria!=='__OS__' && !html.includes(`value="${esc(s.categoria)}"`)) html+=`<option value="${esc(s.categoria)}">${esc(s.categoria)}</option>`;
   return `<select id="ext-cat-${i}" style="width:210px;font-size:12px" onchange="_extMexeu(${i})">${html.replace(`value="${esc(s.categoria)}"`,`value="${esc(s.categoria)}" selected`)}</select>`;
 }
 function _extSelOS(i){
   const s=EXT.sugs[i], o=_extOpcoes();
+  if(s.categoria==='__BOLETOS__') return `<span class="text-xs text-muted">A OS de cada boleto</span><input type="hidden" id="ext-os-${i}" value="">`;
   const val = s.os ? String(s.os) : (s.indireta?'IND':'');
   let html=`<option value="">Pendente (sem OS)</option><option value="IND">Indireta (geral / administrativo)</option>`+o.os;
   if(s.os && !html.includes(`value="${esc(s.os)}"`)) html+=`<option value="${esc(s.os)}">#${esc(s.os)}</option>`;
@@ -7184,7 +7189,17 @@ function _extSelOS(i){
 }
 function _extSelVinc(i){
   const m=EXT.parse.movs[i], s=EXT.sugs[i];
-  if(s.boletos) return `<div class="text-xs">${s.boletos.map(b=>`• ${esc(b.cliente)} ${fmtBRL(b.valor)}${b.os?` (OS #${esc(b.os)})`:''}`).join('<br>')}</div><input type="hidden" id="ext-vinc-${i}" value="${esc(s.vinculo)}">`;
+  if(s.candidatos){
+    const marc=new Set((s.boletos||[]).map(b=>b.id));
+    const lista=s.candidatos.slice().sort((a,b)=>(marc.has(b.id)?1:0)-(marc.has(a.id)?1:0));
+    return `<div style="min-width:250px;max-height:170px;overflow-y:auto;font-size:11px">${lista.length?lista.map(b=>`
+        <label style="display:flex;gap:5px;align-items:flex-start;cursor:pointer;margin-bottom:2px">
+          <input type="checkbox" class="ext-bol-${i}" value="${b.id}" ${marc.has(b.id)?'checked':''} onchange="_extBoletosMudou(${i})" style="margin-top:2px">
+          <span>${esc(b.cliente)} <b>${fmtBRL(b.valor)}</b><br><span class="text-muted">venc. ${fmtData(b.venc)}${b.os?` · OS #${esc(b.os)}`:''}</span></span>
+        </label>`).join(''):'<span class="text-muted">Nenhum boleto em aberto no período.</span>'}</div>
+      <div class="text-xs" id="ext-bolres-${i}" style="margin-top:4px">${_extResumoBoletos(i)}</div>
+      <input type="hidden" id="ext-vinc-${i}" value="">`;
+  }
   let ops=`<option value="">— nenhuma —</option>`;
   if(m.dc==='C'){
     (D.receber||[]).filter(r=>!/RECEBIDO/.test(r.status||'') && Math.abs((Number(r.valor||0)-Number(r.valor_recebido||0))-m.valor)<0.01)
@@ -7195,6 +7210,23 @@ function _extSelVinc(i){
   }
   if(s.vinculo) ops=ops.replace(`value="${s.vinculo}"`,`value="${s.vinculo}" selected`);
   return `<select id="ext-vinc-${i}" style="width:170px;font-size:12px" onchange="_extMexeu(${i})">${ops}</select>`;
+}
+function _extResumoBoletos(i){
+  const m=EXT.parse.movs[i], s=EXT.sugs[i];
+  const soma=Math.round((s.boletos||[]).reduce((a,b)=>a+b.valor,0)*100)/100;
+  const dif=Math.round((m.valor-soma)*100)/100;
+  if(!(s.boletos||[]).length) return '<span style="color:#C62828">Marque os boletos que entraram neste crédito.</span>';
+  if(dif<-0.005) return `<span style="color:#C62828">Os boletos marcados somam ${fmtBRL(soma)} — passam do crédito em ${fmtBRL(-dif)}. Desmarque algum.</span>`;
+  return `Boletos ${fmtBRL(soma)}`+(dif>0.005?` + <b style="color:#B26A00">juros/multa ${fmtBRL(dif)}</b>`:'')+` = ${fmtBRL(m.valor)}`;
+}
+function _extBoletosMudou(i){
+  const s=EXT.sugs[i];
+  const ids=[...document.querySelectorAll('.ext-bol-'+i+':checked')].map(c=>parseInt(c.value));
+  s.boletos=s.candidatos.filter(b=>ids.includes(b.id));
+  s.nome=s.boletos.map(b=>b.cliente).join(' + ')||'Boletos (cobrança Sicoob)';
+  const nm=document.getElementById('ext-nome-'+i); if(nm) nm.value=s.nome;
+  const r=document.getElementById('ext-bolres-'+i); if(r) r.innerHTML=_extResumoBoletos(i);
+  _extMexeu(i);
 }
 function _extRender(){
   const area=document.getElementById('ext-area'); if(!area||!EXT) return;
@@ -7283,9 +7315,17 @@ async function lancarExtrato(){
   const P=EXT.parse, S=EXT.sugs;
   const sel=S.map((s,i)=>s.marcado?i:-1).filter(i=>i>=0);
   if(!sel.length){ alert('Marque pelo menos um movimento.'); return; }
-  const faltando=sel.filter(i=>!S[i].boletos && (!S[i].categoria || !S[i].nome.trim()));
+  const faltando=sel.filter(i=>{
+    const s=S[i];
+    if(s.categoria==='__BOLETOS__'){
+      const soma=(s.boletos||[]).reduce((a,b)=>a+b.valor,0);
+      return !(s.boletos||[]).length || soma>P.movs[i].valor+0.005;
+    }
+    if(s.categoria==='__OS__' && !s.os) return true;
+    return !s.categoria || !s.nome.trim();
+  });
   if(faltando.length){
-    alert(`Faltam dados em ${faltando.length} movimento(s) marcado(s) — preencha cliente/fornecedor e categoria:\n\n`+faltando.slice(0,12).map(i=>`• ${fmtData(P.movs[i].data)} ${P.movs[i].nome||P.movs[i].hist} ${fmtBRL(P.movs[i].valor)}`).join('\n'));
+    alert(`Faltam dados em ${faltando.length} movimento(s) marcado(s) — preencha cliente/fornecedor e categoria (em "Pelos serviços da OS", escolha a OS; em créditos de boletos, marque os boletos sem passar do valor):\n\n`+faltando.slice(0,12).map(i=>`• ${fmtData(P.movs[i].data)} ${P.movs[i].nome||P.movs[i].hist} ${fmtBRL(P.movs[i].valor)}`).join('\n'));
     EXT.filtro=''; _extRender();
     faltando.forEach(i=>{ const r=document.getElementById('ext-row-'+i); if(r) r.style.background='#FFF3E0'; });
     return;
@@ -7311,35 +7351,77 @@ async function _extInserirFluxo(dados){
   if(error){ console.error('fluxo', error); return null; }
   return data;
 }
+// Categorias de um recebimento pela OS: divide o valor pelos serviços da OS
+// (mesma regra da Auditoria); OS de serviço único → uma linha só.
+function _extPartesPelaOS(valor, numOS, categoriaPadrao){
+  const o=numOS ? (D.os||[]).find(x=>String(x.numero_os)===String(numOS)) : null;
+  if(!o) return [{tipo:categoriaPadrao||'RECEBIMENTO', valor}];
+  const partes=_dividirValorPelaOS(valor, o).filter(c=>c.valor>0.004);
+  if(!partes.length) return [{tipo:_servicoDominanteOS(o)||categoriaPadrao||'RECEBIMENTO', valor}];
+  // acerto de centavos na última parte
+  const soma=partes.reduce((a,c)=>a+Math.round(c.valor*100),0), alvo=Math.round(valor*100);
+  partes[partes.length-1].valor=(Math.round(partes[partes.length-1].valor*100)+(alvo-soma))/100;
+  return partes.map(c=>({tipo:c.tipo, valor:Math.round(c.valor*100)/100}));
+}
+// Juros/multa de um crédito de boletos: rateia a diferença entre os boletos
+// pagos em atraso (proporcional a valor × dias de atraso); se nenhum estava
+// em atraso, proporcional ao valor.
+function _extRatearJuros(boletos, dataCredito, juros){
+  const peso=boletos.map(b=>{ const d=Math.max(0,_extDiasEntre(dataCredito,b.venc||dataCredito)); return b.valor*d; });
+  const usaAtraso=peso.some(p=>p>0);
+  const pesos=usaAtraso?peso:boletos.map(b=>b.valor);
+  const tot=pesos.reduce((a,p)=>a+p,0)||1;
+  let rest=Math.round(juros*100);
+  return boletos.map((b,k)=>{
+    const c = k===boletos.length-1 ? rest : Math.round(juros*100*pesos[k]/tot);
+    rest-=c; return {b, valor:c/100};
+  }).filter(x=>x.valor>0);
+}
 async function _extLancarUm(m, s){
   const base={ data_movimento:m.data, tipo:s.tipo, mes:parseInt(m.data.slice(5,7)), ano:parseInt(m.data.slice(0,4)), forma_conta:'conta' };
-  // Crédito de vários boletos: um lançamento por boleto, cada um com baixa na sua conta
-  if(s.boletos){
-    for(const b of s.boletos){
-      const dados={ ...base, cliente:b.cliente, valor:b.valor, categoria:_extCatReceitaOS(b.os), conta_receber_id:b.id, observacao:s.obs||'Boleto (crédito de cobrança Sicoob)' };
-      if(b.os) dados.os_id=parseInt(b.os); else dados.classificacao='pendente';
-      if(!await _extInserirFluxo(dados)) return false;
+  // Crédito de vários boletos: lançamentos por boleto (divididos pelos serviços da OS),
+  // baixa em cada conta, e a diferença (se houver) como juros por boleto em atraso
+  if(s.categoria==='__BOLETOS__'){
+    const bol=s.boletos||[];
+    for(const b of bol){
+      for(const parte of _extPartesPelaOS(b.valor, b.os, 'RECEBIMENTO')){
+        const dados={ ...base, cliente:b.cliente, valor:parte.valor, categoria:parte.tipo, conta_receber_id:b.id, observacao:s.obs||'Boleto (crédito de cobrança Sicoob)' };
+        if(b.os) dados.os_id=parseInt(b.os); else dados.classificacao='pendente';
+        if(!await _extInserirFluxo(dados)) return false;
+      }
       await _aplicarRecebimento(b.id, b.valor);
+    }
+    const juros=Math.round((m.valor-bol.reduce((a,b)=>a+b.valor,0))*100)/100;
+    if(juros>0.004){
+      for(const j of _extRatearJuros(bol, m.data, juros)){
+        const dados={ ...base, cliente:j.b.cliente, valor:j.valor, categoria:'RECEITA FINANCEIRA › Juros e multas recebidos',
+          observacao:`Juros/multa por atraso — boleto venc. ${fmtData(j.b.venc)}${j.b.os?` (OS #${j.b.os})`:''}` };
+        if(j.b.os) dados.os_id=parseInt(j.b.os); else dados.classificacao='pendente';
+        if(!await _extInserirFluxo(dados)) return false;
+      }
     }
     return true;
   }
   const osNum = s.os ? parseInt(s.os) : null;
   const oRef = osNum ? (D.os||[]).find(x=>String(x.numero_os)===String(osNum)) : null;
-  const dados={ ...base, valor:m.valor, categoria:s.categoria, observacao:s.obs||'' };
-  if(s.tipo==='DESPESA'){ dados.fornecedor=s.nome.trim(); dados.cliente=oRef?(oRef.cliente_nome||''):''; }
-  else dados.cliente=s.nome.trim();
-  if(osNum) dados.os_id=osNum; else dados.classificacao = s.indireta ? 'indireta' : 'pendente';
-  if(s.cnpj) dados.cnpj=s.cnpj;
   const [tv, idv]=String(s.vinculo||'').split(':');
-  if(tv==='rec' && idv) dados.conta_receber_id=parseInt(idv);
-  if(tv==='pag' && idv) dados.conta_pagar_id=parseInt(idv);
-  if(!await _extInserirFluxo(dados)) return false;
-  if(dados.conta_receber_id){
-    const contaR=(D.receber||[]).find(x=>x.id===dados.conta_receber_id);
-    const extras = (oRef && contaR && !contaR.os_id) ? {os_id:oRef.id} : {};
-    await _aplicarRecebimento(dados.conta_receber_id, m.valor, extras);
+  const comum={ ...base, observacao:s.obs||'' };
+  if(s.tipo==='DESPESA'){ comum.fornecedor=s.nome.trim(); comum.cliente=oRef?(oRef.cliente_nome||''):''; }
+  else comum.cliente=s.nome.trim();
+  if(osNum) comum.os_id=osNum; else comum.classificacao = s.indireta ? 'indireta' : 'pendente';
+  if(s.cnpj) comum.cnpj=s.cnpj;
+  if(tv==='rec' && idv) comum.conta_receber_id=parseInt(idv);
+  if(tv==='pag' && idv) comum.conta_pagar_id=parseInt(idv);
+  const partes = s.categoria==='__OS__' ? _extPartesPelaOS(m.valor, osNum, 'RECEBIMENTO') : [{tipo:s.categoria, valor:m.valor}];
+  for(const parte of partes){
+    if(!await _extInserirFluxo({ ...comum, categoria:parte.tipo, valor:parte.valor })) return false;
   }
-  if(dados.conta_pagar_id) await sbUpdate('contas_pagar',{status:'PAGO'},'id',dados.conta_pagar_id);
+  if(comum.conta_receber_id){
+    const contaR=(D.receber||[]).find(x=>x.id===comum.conta_receber_id);
+    const extras = (oRef && contaR && !contaR.os_id) ? {os_id:oRef.id} : {};
+    await _aplicarRecebimento(comum.conta_receber_id, m.valor, extras);
+  }
+  if(comum.conta_pagar_id) await sbUpdate('contas_pagar',{status:'PAGO'},'id',comum.conta_pagar_id);
   return true;
 }
 
@@ -7483,31 +7565,46 @@ function _extSugerir(m, ctx){
     return s;
   }
 
-  // 2) Crédito de cobrança (boletos): procura o conjunto de boletos em aberto que soma o valor
+  // 2) Crédito de cobrança (boletos): procura o conjunto de boletos em aberto que soma o valor.
+  //    Se não fechar exato, procura o conjunto que fica ABAIXO do crédito e trata a
+  //    diferença como juros/multa — sempre para você revisar (linha desmarcada).
   if(/CR[ÉE]D\.?LIQ\.?COBRAN/.test(H)){
     const tar = ctx.tarifasDia[m.data]||0;
     const qtd = tar ? Math.round(tar/3.5) : 0;
-    const abertos=(D.receber||[]).filter(r=>!/RECEBIDO/.test(r.status||'') && !ctx.usadosRec.has(r.id))
-      .map(r=>({r, falta:Math.round((Number(r.valor||0)-Number(r.valor_recebido||0))*100)/100}))
-      .filter(x=>x.falta>0 && x.r.vencimento && _extDiasEntre(m.data,x.r.vencimento)<=60 && _extDiasEntre(x.r.vencimento,m.data)<=10)
-      .sort((a,b)=>(/boleto/i.test(b.r.forma_pagamento||'')?1:0)-(/boleto/i.test(a.r.forma_pagamento||'')?1:0));
+    const abertos=_extBoletosCandidatos(m, ctx);
+    s.candidatos=abertos.map(x=>_extBoletoInfo(x.r, x.falta));
     const alvo=Math.round(m.valor*100);
-    let achado=null;
+    // melhor conjunto: soma <= crédito, diferença até 15% da soma, de preferência com a
+    // quantidade indicada pela tarifa e com a menor diferença
+    let melhor=null;
+    const avalia=(esc)=>{
+      const soma=esc.reduce((a,x)=>a+Math.round(x.falta*100),0);
+      const dif=alvo-soma;
+      if(dif<0 || dif>soma*0.15) return;
+      const nota=[qtd&&esc.length!==qtd?1:0, dif];
+      if(!melhor || nota[0]<melhor.nota[0] || (nota[0]===melhor.nota[0] && nota[1]<melhor.nota[1])) melhor={esc:esc.slice(), dif, nota};
+    };
+    let passos=0;
     const busca=(i,soma,esc)=>{
-      if(achado) return;
-      if(soma===alvo && (!qtd || esc.length===qtd)){ achado=esc.slice(); return; }
-      if(soma>alvo || i>=abertos.length || (qtd && esc.length>=qtd) || esc.length>=8) return;
+      if(++passos>200000 || (melhor && melhor.dif===0 && melhor.nota[0]===0)) return;
+      if(esc.length) avalia(esc);
+      if(i>=abertos.length || esc.length>=8 || soma>alvo) return;
       esc.push(abertos[i]); busca(i+1, soma+Math.round(abertos[i].falta*100), esc); esc.pop();
       busca(i+1, soma, esc);
     };
-    if(abertos.length<=40) busca(0,0,[]);
-    if(achado){
-      achado.forEach(x=>ctx.usadosRec.add(x.r.id));
-      Object.assign(s,{status:'receber', vinculo:'rec:'+achado.map(x=>x.r.id).join(','), nome:achado.map(x=>x.r.cliente_nome).join(' + '),
-        motivo:`Bate com ${achado.length} boleto(s) em aberto: `+achado.map(x=>`${x.r.cliente_nome} ${fmtBRL(x.falta)}`).join('; ')});
-      s.boletos=achado.map(x=>({id:x.r.id, cliente:x.r.cliente_nome, valor:x.falta, os:_extNumOSdaConta(x.r)}));
+    busca(0,0,[]);
+    if(melhor){
+      melhor.esc.forEach(x=>ctx.usadosRec.add(x.r.id));
+      s.boletos=melhor.esc.map(x=>_extBoletoInfo(x.r, x.falta));
+      const juros=melhor.dif/100;
+      Object.assign(s,{ status: juros>0 ? 'revisar' : 'receber', nome:s.boletos.map(b=>b.cliente).join(' + '), categoria:'__BOLETOS__',
+        motivo: juros>0
+          ? `Os boletos marcados somam ${fmtBRL(m.valor-juros)}; a diferença de ${fmtBRL(juros)} entra como juros/multa por atraso. Confira os boletos marcados antes de lançar.`
+          : `Bate com ${s.boletos.length} boleto(s) em aberto.` });
     } else {
-      Object.assign(s,{nome:'Boletos (cobrança Sicoob)', categoria:'RECEBIMENTO', motivo:`Crédito de ${qtd||'?'} boleto(s) — não achei a combinação de contas a receber que soma este valor. Confira em Contas a Receber.`});
+      s.boletos=[];
+      Object.assign(s,{ nome:'Boletos (cobrança Sicoob)', categoria:'__BOLETOS__',
+        motivo:`Crédito de ${qtd||'?'} boleto(s) — não achei boletos em aberto que expliquem este valor. Marque ao lado os que foram pagos (a diferença vira juros) ou lance à mão.` });
     }
     return s;
   }
@@ -7523,7 +7620,7 @@ function _extSugerir(m, ctx){
     if(c && (c.sim>0 || cand.length===1)){
       ctx.usadosRec.add(c.r.id);
       const num=_extNumOSdaConta(c.r);
-      Object.assign(s,{status: c.sim>0?'receber':'revisar', vinculo:'rec:'+c.r.id, nome:c.r.cliente_nome, os:num||'', categoria:_extCatReceitaOS(num),
+      Object.assign(s,{status: c.sim>0?'receber':'revisar', vinculo:'rec:'+c.r.id, nome:c.r.cliente_nome, os:num||'', categoria: num?'__OS__':'RECEBIMENTO',
         motivo:`Conta a receber em aberto de ${c.r.cliente_nome}, ${fmtBRL(c.falta)}, venc. ${fmtData(c.r.vencimento)}${c.sim>0?'':' — o valor bate, mas o nome de quem pagou é outro: confira antes de lançar'}`});
       return s;
     }
@@ -7577,6 +7674,17 @@ function _extSugerir(m, ctx){
   if(!s.motivo) s.motivo='Não identifiquei — escolha a categoria e a OS (ou marque como indireta).';
   return s;
 }
+// Boletos que podem ter entrado num crédito de cobrança: em aberto, vencidos
+// há até 60 dias ou vencendo em até 10 dias depois do crédito
+function _extBoletosCandidatos(m, ctx){
+  return (D.receber||[]).filter(r=>!/RECEBIDO/.test(r.status||'') && !(ctx&&ctx.usadosRec.has(r.id)))
+    .map(r=>({r, falta:Math.round((Number(r.valor||0)-Number(r.valor_recebido||0))*100)/100}))
+    .filter(x=>x.falta>0 && x.r.vencimento && _extDiasEntre(m.data,x.r.vencimento)<=60 && _extDiasEntre(x.r.vencimento,m.data)<=10)
+    .sort((a,b)=>(/boleto/i.test(b.r.forma_pagamento||'')?1:0)-(/boleto/i.test(a.r.forma_pagamento||'')?1:0) || String(a.r.vencimento).localeCompare(String(b.r.vencimento)));
+}
+function _extBoletoInfo(r, falta){
+  return {id:r.id, cliente:r.cliente_nome||'', valor:falta, os:_extNumOSdaConta(r), venc:r.vencimento};
+}
 function _extNumOSdaConta(r){
   if(!r || r.os_id==null) return '';
   const o=(D.os||[]).find(x=>x.id===r.os_id);
@@ -7594,11 +7702,21 @@ function _extMarcarDuplicados(movs, sugs){
     const tipo=m.dc==='C'?'RECEITA':'DESPESA';
     const doDia=(D.fluxo||[]).filter(f=>f.data_movimento===m.data && f.tipo===tipo && _afetaSaldo(f) && !usados.has(f.id));
     let f=doDia.find(f=>Math.abs(Number(f.valor||0)-m.valor)<0.01);
-    // boletos agrupados: o crédito pode estar lançado como vários recebimentos do dia
-    if(!f && sugs[i].boletos){
-      const ids=sugs[i].boletos.map(b=>b.id);
-      const ls=doDia.filter(x=>ids.includes(x.conta_receber_id));
-      if(ls.length===ids.length){ ls.forEach(x=>usados.add(x.id)); f=ls[0]; }
+    // Lançado dividido (por boleto e/ou por serviço da OS), inclusive depois de as
+    // contas já terem sido baixadas (reimportar o mesmo extrato):
+    if(!f && tipo==='RECEITA'){
+      const livres=doDia.filter(x=>!usados.has(x.id));
+      const somaDe=ls=>Math.round(ls.reduce((a,x)=>a+Number(x.valor||0),0)*100)/100;
+      if(/CR[ÉE]D\.?LIQ\.?COBRAN/i.test(m.hist)){
+        // crédito de cobrança: todas as linhas do dia ligadas a contas a receber + juros
+        const ls=livres.filter(x=>x.conta_receber_id || /juros/i.test((x.categoria||'')+' '+(x.subcategoria||'')));
+        if(ls.length && Math.abs(somaDe(ls)-m.valor)<0.01){ ls.forEach(x=>usados.add(x.id)); f=ls[0]; }
+      } else {
+        // recebimento dividido pelos serviços da OS: linhas da mesma conta a receber
+        const grupos={}; livres.filter(x=>x.conta_receber_id).forEach(x=>(grupos[x.conta_receber_id]=grupos[x.conta_receber_id]||[]).push(x));
+        const g=Object.values(grupos).find(ls=>Math.abs(somaDe(ls)-m.valor)<0.01);
+        if(g){ g.forEach(x=>usados.add(x.id)); f=g[0]; }
+      }
     }
     if(f){ usados.add(f.id); Object.assign(sugs[i],{status:'lancado', marcado:false, motivo:`Já está no fluxo (lançamento #${f.id}: ${f.categoria||''} · ${f.fornecedor||f.cliente||''})`}); }
   });
