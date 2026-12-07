@@ -6987,11 +6987,14 @@ function _extSimNome(nomeErp, nomeExt){
   const casa=(t,lista)=>lista.some(u=>u===t || (t.length>=4 && u.length>=4 && (u.startsWith(t)||t.startsWith(u))));
   const ab=a.filter(t=>casa(t,b)).length, ba=b.filter(t=>casa(t,a)).length;
   if(!ab) return 0;
-  // precisa casar a maior parte do menor dos dois nomes e pelo menos 2 palavras (ou o nome inteiro, se tiver 1)
-  const menor=Math.min(a.length,b.length);
+  // O primeiro nome tem que bater (evita "Jeferson Gomes da Silva" = "Lucas Gomes da Silva")
+  if(!casa(a[0],[b[0]])) return 0;
   const casadas=Math.min(ab,ba);
-  if(casadas < Math.min(2,menor)) return 0;
-  return casadas/Math.max(menor,1);
+  if(casadas < Math.min(2,a.length,b.length)) return 0;
+  // Todas as palavras do nome mais curto bateram (o banco corta nomes longos e
+  // o cadastro às vezes omite sobrenome) → mesmo nome. Senão, só parecido.
+  if(casadas>=Math.min(a.length,b.length)) return 1;
+  return casadas/Math.max(a.length,b.length,1);
 }
 const _extDig=s=>String(s||'').replace(/\D/g,'');
 function _extDiasEntre(a,b){ return Math.round((new Date(a+'T12:00:00')-new Date(b+'T12:00:00'))/86400000); }
@@ -7067,8 +7070,8 @@ function _extSugerir(m, ctx){
     if(c && (c.sim>0 || cand.length===1)){
       ctx.usadosRec.add(c.r.id);
       const num=_extNumOSdaConta(c.r);
-      Object.assign(s,{status:'receber', vinculo:'rec:'+c.r.id, nome:c.r.cliente_nome, os:num||'', categoria:_extCatReceitaOS(num),
-        motivo:`Conta a receber em aberto de ${c.r.cliente_nome}, ${fmtBRL(c.falta)}, venc. ${fmtData(c.r.vencimento)}${c.sim?'':' (nome diferente — confira)'}`});
+      Object.assign(s,{status: c.sim>0?'receber':'revisar', vinculo:'rec:'+c.r.id, nome:c.r.cliente_nome, os:num||'', categoria:_extCatReceitaOS(num),
+        motivo:`Conta a receber em aberto de ${c.r.cliente_nome}, ${fmtBRL(c.falta)}, venc. ${fmtData(c.r.vencimento)}${c.sim>0?'':' — o valor bate, mas o nome de quem pagou é outro: confira antes de lançar'}`});
       return s;
     }
   } else {
@@ -7094,7 +7097,7 @@ function _extSugerir(m, ctx){
       const n=_extSimNome(g.nome, m.nome);
       if(n>nota && g.ult.some(f=>f.tipo===tipo)){ nota=n; melhor=g; }
     });
-    if(melhor && nota>=0.66){ ref=melhor.ult.find(f=>f.tipo===tipo); comoAchou=`mesmo nome (${melhor.nome})`; }
+    if(melhor && nota>=0.5){ ref=melhor.ult.find(f=>f.tipo===tipo); comoAchou = nota>=0.8 ? `mesmo nome (${melhor.nome})` : `nome parecido (${melhor.nome}) — confira se é a mesma pessoa`; if(nota<0.8) s._duvida=true; }
   }
   if(!ref){
     const hObs=_normBusca(m.hist);
@@ -7109,7 +7112,7 @@ function _extSugerir(m, ctx){
       os: osAberta ? String(ref.os_id) : '',
       indireta: !osAberta && ref.classificacao==='indireta',
       motivo: `Como o último lançamento de ${comoAchou}: ${ref.categoria||'sem categoria'}${ref.os_id?(osAberta?` · OS #${ref.os_id} (ainda aberta)`:` · a OS #${ref.os_id} já foi finalizada, escolha a OS`):''} — em ${fmtData(ref.data_movimento)}`});
-    if(!osAberta && ref.os_id) s.status='revisar';
+    if((!osAberta && ref.os_id) || s._duvida) s.status='revisar';
     return s;
   }
 
