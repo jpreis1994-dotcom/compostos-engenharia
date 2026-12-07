@@ -7257,7 +7257,7 @@ function _extRender(){
         <div class="tabs" style="margin:0">${filtros.map(([k,t,n])=>`<div class="tab ${EXT.filtro===k?'active':''}" onclick="EXT.filtro='${k}';_extGuardaEdicoes();_extRender()">${t} (${n})</div>`).join('')}</div>
         <div class="flex gap-8" style="align-items:center">
           <span class="text-sm"><b id="ext-nmarc">0</b> marcado(s) · <b id="ext-tmarc">R$ 0,00</b></span>
-          <button class="btn btn-primary" onclick="lancarExtrato()">${icon('check',16)} Lançar marcados no fluxo</button>
+          <button class="btn btn-primary" id="ext-btn-lancar" onclick="lancarExtrato()" ${_extLancando?'disabled':''}>${icon('check',16)} Lançar marcados no fluxo</button>
         </div>
       </div>
       <div class="table-wrap" style="max-height:72vh"><table style="font-size:12px"><thead><tr>
@@ -7309,7 +7309,11 @@ function _extConta(){
   if(n) n.textContent=marc.length;
   if(t) t.textContent=fmtBRL(marc.reduce((a,m)=>a+(m.dc==='C'?m.valor:-m.valor),0));
 }
+let _extLancando=false;
 async function lancarExtrato(){
+  // Trava contra clique duplo / segundo clique enquanto grava (a primeira
+  // importação real gravou tudo duas vezes por causa disso)
+  if(_extLancando){ alert('Já estou gravando os lançamentos — aguarde terminar.'); return; }
   if(typeof exigeOnline==='function' && !exigeOnline()) return;
   _extGuardaEdicoes();
   const P=EXT.parse, S=EXT.sugs;
@@ -7333,10 +7337,25 @@ async function lancarExtrato(){
   const dup=sel.filter(i=>S[i].status==='lancado').length;
   const tot=sel.reduce((a,i)=>a+(P.movs[i].dc==='C'?P.movs[i].valor:-P.movs[i].valor),0);
   if(!confirm(`Lançar ${sel.length} movimento(s) no fluxo de caixa (saldo líquido ${fmtBRL(tot)})?`+(dup?`\n\n⚠️ ${dup} deles parecem JÁ estar no fluxo — vão ficar duplicados.`:'')+`\n\nAs contas a receber/pagar vinculadas recebem baixa.`)) return;
+  _extLancando=true;
+  const btn=document.getElementById('ext-btn-lancar');
+  if(btn){ btn.disabled=true; }
   let ok=0; const erros=[];
-  for(const i of sel){
-    try{ if(await _extLancarUm(P.movs[i], S[i])) ok++; else erros.push(i); }
-    catch(e){ console.error(e); erros.push(i); }
+  try{
+    // antes de gravar, confere de novo com o fluxo atualizado (outra aba/pessoa pode ter lançado)
+    await carregarTudo();
+    const atual=_extMontarSugestoes(P.movs);
+    const jaFeitos=sel.filter(i=>atual[i].status==='lancado' && S[i].status!=='lancado');
+    if(jaFeitos.length && !confirm(`${jaFeitos.length} desses movimentos acabaram de aparecer no fluxo (lançados em outra aba ou por outra pessoa). Pular esses e lançar só o resto?`)){ return; }
+    const fila=sel.filter(i=>!jaFeitos.includes(i));
+    let n=0;
+    for(const i of fila){
+      n++; if(btn) btn.textContent=`Gravando ${n}/${fila.length}…`;
+      try{ if(await _extLancarUm(P.movs[i], S[i])) ok++; else erros.push(i); }
+      catch(e){ console.error(e); erros.push(i); }
+    }
+  } finally {
+    _extLancando=false;
   }
   await carregarTudo();
   EXT.sugs=_extMontarSugestoes(P.movs);
@@ -7356,8 +7375,20 @@ async function _extInserirFluxo(dados){
 function _extPartesPelaOS(valor, numOS, categoriaPadrao){
   const o=numOS ? (D.os||[]).find(x=>String(x.numero_os)===String(numOS)) : null;
   if(!o) return [{tipo:categoriaPadrao||'RECEBIMENTO', valor}];
-  const partes=_dividirValorPelaOS(valor, o).filter(c=>c.valor>0.004);
-  if(!partes.length) return [{tipo:_servicoDominanteOS(o)||categoriaPadrao||'RECEBIMENTO', valor}];
+  // Lê os itens direto da OS: o tipo pode vir como "LAUDO", "LAUDO › Tanque aéreo"
+  // ou já repetido ("LAUDO › Tanque aéreo › Tanque aéreo"), com ou sem o campo sub.
+  // Monta sempre "CATEGORIA › Sub" uma vez só.
+  const rot=(tipo, sub)=>{
+    const ps=String(tipo||'').split('›').map(x=>x.trim()).filter(Boolean);
+    const cat=ps[0]||'OUTRO';
+    const sb=String(sub||'').trim() || ps[1] || '';
+    return sb ? `${cat} › ${sb}` : cat;
+  };
+  const itens=_lerServicosItens(o.servicos_itens).map(i=>({tipo:rot(i.tipo,i.sub), v:Number(i.valor)||0})).filter(i=>i.v>0);
+  const somaItens=itens.reduce((a,i)=>a+i.v,0);
+  const partes = itens.length>1 && somaItens
+    ? itens.map(i=>({tipo:i.tipo, valor:valor*i.v/somaItens}))
+    : [{tipo: itens.length ? itens[0].tipo : rot(o.servico||_servicoDominanteOS(o)||categoriaPadrao||'RECEBIMENTO'), valor}];
   // acerto de centavos na última parte
   const soma=partes.reduce((a,c)=>a+Math.round(c.valor*100),0), alvo=Math.round(valor*100);
   partes[partes.length-1].valor=(Math.round(partes[partes.length-1].valor*100)+(alvo-soma))/100;
