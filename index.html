@@ -7266,7 +7266,7 @@ function _extRender(){
       </tr></thead><tbody>
       ${P.movs.map((m,i)=>{ const s=S[i]; if(!passa(s)) return ''; const st=_EXT_ST[s.status]||_EXT_ST.revisar;
         return `<tr id="ext-row-${i}" style="${s.status==='lancado'?'opacity:.55':''}">
-          <td><input type="checkbox" id="ext-chk-${i}" ${s.marcado?'checked':''} onchange="_extConta()"></td>
+          <td><input type="checkbox" id="ext-chk-${i}" ${s.marcado&&s.status!=='lancado'?'checked':''} ${s.status==='lancado'?'disabled title="Já está no fluxo — não pode ser lançado de novo"':''} onchange="_extConta()"></td>
           <td style="white-space:nowrap">${fmtData(m.data)}</td>
           <td style="min-width:180px"><b>${esc(m.nome||m.hist)}</b><div class="text-xs text-muted">${esc(m.hist)}${m.docPessoa?' · '+esc(m.docPessoa):''}${m.descr?'<br>'+esc(m.descr):''}</div></td>
           <td class="td-num" style="white-space:nowrap;font-weight:600;color:${m.dc==='C'?'#2E7D32':'#C62828'}">${m.dc==='C'?'+':'−'} ${fmtBRL(m.valor)}</td>
@@ -7317,7 +7317,8 @@ async function lancarExtrato(){
   if(typeof exigeOnline==='function' && !exigeOnline()) return;
   _extGuardaEdicoes();
   const P=EXT.parse, S=EXT.sugs;
-  const sel=S.map((s,i)=>s.marcado?i:-1).filter(i=>i>=0);
+  // "Já lançado" nunca entra, mesmo que tenha ficado marcado
+  const sel=S.map((s,i)=>s.marcado && s.status!=='lancado'?i:-1).filter(i=>i>=0);
   if(!sel.length){ alert('Marque pelo menos um movimento.'); return; }
   const faltando=sel.filter(i=>{
     const s=S[i];
@@ -7334,9 +7335,8 @@ async function lancarExtrato(){
     faltando.forEach(i=>{ const r=document.getElementById('ext-row-'+i); if(r) r.style.background='#FFF3E0'; });
     return;
   }
-  const dup=sel.filter(i=>S[i].status==='lancado').length;
   const tot=sel.reduce((a,i)=>a+(P.movs[i].dc==='C'?P.movs[i].valor:-P.movs[i].valor),0);
-  if(!confirm(`Lançar ${sel.length} movimento(s) no fluxo de caixa (saldo líquido ${fmtBRL(tot)})?`+(dup?`\n\n⚠️ ${dup} deles parecem JÁ estar no fluxo — vão ficar duplicados.`:'')+`\n\nAs contas a receber/pagar vinculadas recebem baixa.`)) return;
+  if(!confirm(`Lançar ${sel.length} movimento(s) no fluxo de caixa (saldo líquido ${fmtBRL(tot)})?`+`\n\nAs contas a receber/pagar vinculadas recebem baixa.`)) return;
   _extLancando=true;
   const btn=document.getElementById('ext-btn-lancar');
   if(btn){ btn.disabled=true; }
@@ -7346,7 +7346,7 @@ async function lancarExtrato(){
     await carregarTudo();
     const atual=_extMontarSugestoes(P.movs);
     const jaFeitos=sel.filter(i=>atual[i].status==='lancado' && S[i].status!=='lancado');
-    if(jaFeitos.length && !confirm(`${jaFeitos.length} desses movimentos acabaram de aparecer no fluxo (lançados em outra aba ou por outra pessoa). Pular esses e lançar só o resto?`)){ return; }
+    if(jaFeitos.length) alert(`${jaFeitos.length} desses movimentos acabaram de aparecer no fluxo (lançados em outra aba ou por outra pessoa) e serão pulados.`);
     const fila=sel.filter(i=>!jaFeitos.includes(i));
     let n=0;
     for(const i of fila){
