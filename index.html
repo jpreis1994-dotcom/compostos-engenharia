@@ -5591,7 +5591,7 @@ function render_cartao(){
   <div class="card" style="margin-bottom:16px">
     <div class="card-title">➕ Novo Item</div>
     <div class="form-grid">
-      <div class="form-group"><label>Data da compra</label><input type="date" id="ci-data" value="${hoje()}"></div>
+      <div class="form-group"><label>Data da compra</label><input type="date" id="ci-data" value="${hoje()}" onchange="_ciDicaDiario()"><div id="ci-dica-diario" class="text-xs" style="margin-top:4px;color:var(--azul2)"></div></div>
       <div class="form-group span2"><label>Descrição</label><input type="text" id="ci-desc" placeholder="Ex: Combustível, almoço da equipe, material..."></div>
       <div class="form-group"><label>Valor (R$)</label><input type="number" id="ci-valor" step="0.01" min="0"></div>
       <div class="form-group">
@@ -5686,6 +5686,30 @@ function _aoMudarOSLimpaIndireta(prefix){
   else { chk.disabled=false; }
 }
 
+// ── Integração Cartão × Diário de Equipe (beta) ──
+// Linhas do diário de quem estava com o cartão no dia (exceto folga).
+function _deOSDoCartao(data){
+  const doDia=(D.diario_equipe||[]).filter(l=>l.data===data);
+  const comCartao=[...new Set(doDia.filter(l=>l.com_cartao).map(l=>String(l.membro_id)))];
+  if(!comCartao.length) return [];
+  const mid=comCartao[0];
+  const quem=(typeof _deNomeMembro==='function')?_deNomeMembro(mid):null;
+  return doDia.filter(l=>String(l.membro_id)===mid && l.situacao!=='FOLGA')
+    .map(l=>({os_numero:l.situacao==='OS'?l.os_numero:null, observacao:l.observacao||(l.situacao==='SEM_OS'?'trabalhou sem OS':''), quem}));
+}
+// Divide em n partes iguais em centavos; a diferença de arredondamento vai na última.
+function _ciPartesIguais(valor,n){
+  const cent=Math.round(valor*100), base=Math.floor(cent/n), arr=[];
+  for(let i=0;i<n;i++) arr.push((i<n-1?base:cent-base*(n-1))/100);
+  return arr;
+}
+function _ciDicaDiario(){
+  const el=document.getElementById('ci-dica-diario'); if(!el) return;
+  const data=document.getElementById('ci-data')?.value; const ps=data?_deOSDoCartao(data):[];
+  if(!ps.length){ el.textContent=''; return; }
+  const rot=ps.map(p=>p.os_numero?'#'+p.os_numero:'sem OS').join(' + ');
+  el.innerHTML=`📅 Diário: cartão com <b>${esc(ps[0].quem||'?')}</b> — ${esc(rot)}${ps.length>1?' · sem OS escolhida, divide em partes iguais':' · sem OS escolhida, usa esta'}`;
+}
 async function salvarItemCartao(){
   const data=document.getElementById('ci-data').value;
   const descricao=document.getElementById('ci-desc').value.trim();
@@ -5701,6 +5725,30 @@ async function salvarItemCartao(){
   // da data de compra — uma fatura pode ter compras de meses diferentes
   // (ex: compras de 29/jun a 29/jul, tudo na fatura de agosto).
   const {mes, ano} = _mesAnoCartaoAtual();
+  // Sem OS escolhida e sem marcar "indireta": usa o Diário de Equipe (beta).
+  // Quem estava com o cartão naquele dia → OS do dia. Dia com várias OS:
+  // divide a compra em partes iguais (padrão combinado em dez/2026).
+  if(!osId && classificacao==='pendente'){
+    const partes=_deOSDoCartao(data);
+    if(partes.length){
+      const valores=_ciPartesIguais(valor, partes.length);
+      for(let n=0;n<partes.length;n++){
+        const pt=partes[n];
+        const okP=await sbInsert('cartao_itens',{
+          data, valor:valores[n], categoria,
+          descricao: partes.length>1 ? `${descricao} (${n+1}/${partes.length})` + (pt.os_numero?'':` — ${pt.observacao||'sem OS no diário'}`) : descricao + (pt.os_numero?'':` — ${pt.observacao||'sem OS no diário'}`),
+          os_id: pt.os_numero||null,
+          classificacao: pt.os_numero?null:'pendente',
+          responsavel: responsavel||pt.quem||null,
+          mes, ano, fechado:false
+        });
+        if(!okP){ alert('Parou no meio da divisão — confira os itens lançados.'); break; }
+      }
+      if(responsavel) try{ localStorage.setItem('cartaoUltimoResp', responsavel); }catch(e){}
+      await carregarTudo(); render_cartao();
+      return;
+    }
+  }
   const ok = await sbInsert('cartao_itens', {
     data, descricao, valor, categoria,
     os_id: osId?parseInt(osId):null,
@@ -6152,7 +6200,7 @@ function render_equipe(){
   <div class="card" style="margin-bottom:16px"><div class="card-title">📅 Calendário do mês</div><div id="de-cal"></div></div>
   <div class="card" style="margin-bottom:16px"><div class="card-title">⚖️ Fechamento — dias e mão de obra por OS</div><div id="de-fech"></div></div>
   <div class="card" style="margin-bottom:16px"><div class="card-title">💳 Cartão — OS de cada dia</div>
-    <p class="text-xs text-muted" style="margin:-4px 0 8px">Use para escolher a OS de cada compra ao lançar a fatura.</p><div id="de-cart"></div></div>
+    <p class="text-xs text-muted" style="margin:-4px 0 8px">Na tela do Cartão, compra lançada <b>sem OS</b> pega a OS do dia daqui; dia com várias OS divide a compra em partes iguais. Escolhendo a OS na compra, vale a escolhida.</p><div id="de-cart"></div></div>
   <div class="card"><div class="card-title">📋 Lançamentos do mês</div><div id="de-lista"></div></div>`;
   _deRenderCalendario(); _deRenderFechamento(); _deRenderCartao(); _deRenderLista();
 }
@@ -6252,7 +6300,7 @@ function _deRenderCartao(){
   lanc.forEach(l=>{ if(porDia[l.data] && porDia[l.data].quem.has(_deNomeMembro(l.membro_id))) porDia[l.data].os.add(l.situacao==='OS'?_deOSLabel(l.os_numero):(l.situacao==='SEM_OS'?'SEM OS':'FOLGA')); });
   const dias=Object.keys(porDia).sort();
   document.getElementById('de-cart').innerHTML=dias.length?`<div class="table-wrap"><table><thead><tr><th>Dia</th><th>Com o cartão</th><th>OS</th></tr></thead><tbody>
-    ${dias.map(d=>{const os=[...porDia[d].os]; return `<tr><td>${fmtData(d)}</td><td>${esc([...porDia[d].quem].join(', '))}</td><td>${os.map(esc).join('<br>')}${os.length>1?' <span class="badge badge-amarelo">escolher na compra</span>':''}</td></tr>`;}).join('')}
+    ${dias.map(d=>{const os=[...porDia[d].os]; return `<tr><td>${fmtData(d)}</td><td>${esc([...porDia[d].quem].join(', '))}</td><td>${os.map(esc).join('<br>')}${os.length>1?' <span class="badge badge-amarelo">dividido em partes iguais</span>':''}</td></tr>`;}).join('')}
     </tbody></table></div>`:'<p class="text-muted text-sm">Nenhum dia com cartão marcado neste mês.</p>';
 }
 
