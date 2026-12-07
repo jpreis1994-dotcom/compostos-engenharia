@@ -6720,14 +6720,14 @@ function _extSelCat(i){
   const s=EXT.sugs[i], o=_extOpcoes();
   let html=`<option value="">— escolher —</option>`+o[s.tipo];
   if(s.categoria && !html.includes(`value="${esc(s.categoria)}"`)) html+=`<option value="${esc(s.categoria)}">${esc(s.categoria)}</option>`;
-  return `<select id="ext-cat-${i}" style="min-width:190px;font-size:12px" onchange="_extMexeu(${i})">${html.replace(`value="${esc(s.categoria)}"`,`value="${esc(s.categoria)}" selected`)}</select>`;
+  return `<select id="ext-cat-${i}" style="width:210px;font-size:12px" onchange="_extMexeu(${i})">${html.replace(`value="${esc(s.categoria)}"`,`value="${esc(s.categoria)}" selected`)}</select>`;
 }
 function _extSelOS(i){
   const s=EXT.sugs[i], o=_extOpcoes();
   const val = s.os ? String(s.os) : (s.indireta?'IND':'');
   let html=`<option value="">Pendente (sem OS)</option><option value="IND">Indireta (geral / administrativo)</option>`+o.os;
   if(s.os && !html.includes(`value="${esc(s.os)}"`)) html+=`<option value="${esc(s.os)}">#${esc(s.os)}</option>`;
-  return `<select id="ext-os-${i}" style="min-width:170px;font-size:12px" onchange="_extMexeu(${i})">${html.replace(`value="${esc(val)}"`,`value="${esc(val)}" selected`)}</select>`;
+  return `<select id="ext-os-${i}" style="width:180px;font-size:12px" onchange="_extMexeu(${i})">${html.replace(`value="${esc(val)}"`,`value="${esc(val)}" selected`)}</select>`;
 }
 function _extSelVinc(i){
   const m=EXT.parse.movs[i], s=EXT.sugs[i];
@@ -6741,7 +6741,7 @@ function _extSelVinc(i){
       .forEach(p=>ops+=`<option value="pag:${p.id}">${esc(p.fornecedor||'')} · venc. ${fmtData(p.data_vencimento)}</option>`);
   }
   if(s.vinculo) ops=ops.replace(`value="${s.vinculo}"`,`value="${s.vinculo}" selected`);
-  return `<select id="ext-vinc-${i}" style="min-width:150px;font-size:12px" onchange="_extMexeu(${i})">${ops}</select>`;
+  return `<select id="ext-vinc-${i}" style="width:170px;font-size:12px" onchange="_extMexeu(${i})">${ops}</select>`;
 }
 function _extRender(){
   const area=document.getElementById('ext-area'); if(!area||!EXT) return;
@@ -6786,11 +6786,11 @@ function _extRender(){
           <td style="min-width:180px"><b>${esc(m.nome||m.hist)}</b><div class="text-xs text-muted">${esc(m.hist)}${m.docPessoa?' · '+esc(m.docPessoa):''}${m.descr?'<br>'+esc(m.descr):''}</div></td>
           <td class="td-num" style="white-space:nowrap;font-weight:600;color:${m.dc==='C'?'#2E7D32':'#C62828'}">${m.dc==='C'?'+':'−'} ${fmtBRL(m.valor)}</td>
           <td style="min-width:170px"><span style="display:inline-block;font-size:10px;font-weight:700;padding:2px 8px;border-radius:10px;background:${st.bg};color:${st.c}">${st.t}</span><div class="text-xs text-muted" style="margin-top:3px">${esc(s.motivo)}</div></td>
-          <td><input type="text" id="ext-nome-${i}" value="${esc(s.nome)}" style="min-width:150px;font-size:12px" onchange="_extMexeu(${i})"></td>
+          <td><input type="text" id="ext-nome-${i}" value="${esc(s.nome)}" style="width:170px;font-size:12px" onchange="_extMexeu(${i})"></td>
           <td>${_extSelCat(i)}</td>
           <td>${_extSelOS(i)}</td>
           <td>${_extSelVinc(i)}</td>
-          <td><input type="text" id="ext-obs-${i}" value="${esc(s.obs||m.descr||'')}" style="min-width:140px;font-size:12px"></td>
+          <td><input type="text" id="ext-obs-${i}" value="${esc(s.obs||m.descr||'')}" style="width:160px;font-size:12px"></td>
         </tr>`;}).join('')}
       </tbody></table></div>
     </div>`;
