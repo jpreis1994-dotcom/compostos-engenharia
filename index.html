@@ -502,6 +502,7 @@ tr:hover td{ background:#F3F8FF; }
       <a onclick="nav('laudos')" id="nav-laudos"><svg class="ico-svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 15l2 2 4-4"/></svg> Laudos Emitidos</a>
       <div class="nav-sep">Consolidação</div>
       <a onclick="nav('fluxo')" id="nav-fluxo"><svg class="ico-svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/></svg> Fluxo de Caixa</a>
+      <a onclick="nav('extrato')" id="nav-extrato"><svg class="ico-svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg> Importar Extrato</a>
       <div class="nav-sep">Análise</div>
       <a onclick="nav('relatorios')" id="nav-relatorios"><svg class="ico-svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13l2 2 4-4"/></svg> Relatórios</a>
       <a onclick="nav('auditoria')" id="nav-auditoria"><svg class="ico-svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/></svg> Auditoria</a>
@@ -558,6 +559,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 // BIBLIOTECA DE ÍCONES SVG (estilo outline, herda cor via currentColor)
 // ══════════════════════════════════════════════════════════════
 const ICONS = {
+  upload:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
   // Dashboard — gráfico de barras
   dashboard: '<path d="M3 3v18h18"/><rect x="7" y="10" width="3" height="7" rx="1"/><rect x="12" y="6" width="3" height="11" rx="1"/><rect x="17" y="13" width="3" height="4" rx="1"/>',
   // Agenda — calendário
@@ -1318,7 +1320,7 @@ async function doLogout(){
 // ══════════════════════════════════════════════════════════════
 // NAVEGAÇÃO
 // ══════════════════════════════════════════════════════════════
-const PAGE_TITLES={dashboard:'Dashboard',agenda:'Agenda',clientes:'Clientes',orcamentos:'Orçamentos',os:'Ordens de Serviço',fluxo:'Fluxo de Caixa',receber:'Contas a Receber',pagar:'Contas a Pagar',cartao:'Cartão de Crédito',funcionarios:'Funcionários por OS',estoque:'Estoque',laudos:'Laudos Emitidos',relatorios:'Relatórios',auditoria:'Auditoria',config:'Configurações'};
+const PAGE_TITLES={dashboard:'Dashboard',agenda:'Agenda',clientes:'Clientes',orcamentos:'Orçamentos',os:'Ordens de Serviço',fluxo:'Fluxo de Caixa',extrato:'Importar Extrato',receber:'Contas a Receber',pagar:'Contas a Pagar',cartao:'Cartão de Crédito',funcionarios:'Funcionários por OS',estoque:'Estoque',laudos:'Laudos Emitidos',relatorios:'Relatórios',auditoria:'Auditoria',config:'Configurações'};
 function toggleSidebar(force){
   const sb=document.getElementById('sidebar'), bd=document.getElementById('sidebar-backdrop');
   if(!sb)return;
@@ -6642,6 +6644,518 @@ async function classificarPendentesLote(){
   }
   alert(`✅ ${ok} lançamento(s) classificado(s).`+(erros?`\n⚠️ ${erros} não foram salvos — tente de novo.`:''));
   await carregarTudo(); render_auditoria();
+}
+
+// ══════════════════════════════════════════════════════════════
+// IMPORTAR EXTRATO (PDF do Sicoob) → sugestões → revisão → fluxo de caixa
+// Nada é gravado sem confirmação: o PDF é lido no próprio navegador, cada
+// movimento recebe uma sugestão (categoria, cliente/fornecedor, OS, conta a
+// receber/pagar) e só os marcados são lançados, com baixa nas contas.
+// ══════════════════════════════════════════════════════════════
+let EXT=null; // { arquivo, parse, sugs, filtro }
+async function _carregarPdfJs(){
+  if(window.pdfjsLib) return window.pdfjsLib;
+  await new Promise((ok,err)=>{
+    const s=document.createElement('script');
+    s.src='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+    s.onload=ok; s.onerror=()=>err(new Error('Não foi possível carregar o leitor de PDF (sem internet?).'));
+    document.head.appendChild(s);
+  });
+  window.pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  return window.pdfjsLib;
+}
+async function importarExtratoPDF(arquivo){
+  if(!arquivo) return;
+  const area=document.getElementById('ext-area');
+  if(area) area.innerHTML='<div class="card"><p class="text-muted">Lendo o extrato…</p></div>';
+  try{
+    const pdfjs=await _carregarPdfJs();
+    const linhas=await _extratoLinhasPDF(pdfjs, new Uint8Array(await arquivo.arrayBuffer()));
+    const parse=_extratoParse(linhas);
+    if(!parse.movs.length){
+      EXT=null;
+      if(area) area.innerHTML=`<div class="card">${alertaBox('warning','Não encontrei movimentos neste PDF. Ele precisa ser o <b>extrato de conta corrente do Sicoob</b> (com "HISTÓRICO DE MOVIMENTAÇÃO"), não um comprovante avulso nem uma imagem escaneada.')}</div>`;
+      return;
+    }
+    EXT={ arquivo:arquivo.name, parse, sugs:_extMontarSugestoes(parse.movs), filtro:'' };
+    _extRender();
+  }catch(e){
+    console.error(e);
+    if(area) area.innerHTML=`<div class="card">${alertaBox('warning','Erro ao ler o PDF: '+esc(e.message||String(e)))}</div>`;
+  }
+}
+function render_extrato(){
+  const c=document.getElementById('content');
+  c.innerHTML=`
+    <div class="card">
+      <div class="card-title">${icon('upload',18)} Importar extrato bancário (Sicoob · PDF)</div>
+      <p class="text-sm text-muted" style="margin-bottom:10px">Baixe o extrato da conta corrente em PDF no app ou internet banking do Sicoob e escolha o arquivo abaixo. O sistema lê os movimentos, sugere como lançar cada um e você revisa antes de gravar — nada vai para o fluxo sem você confirmar.</p>
+      <input type="file" id="ext-file" accept="application/pdf,.pdf" onchange="importarExtratoPDF(this.files[0])">
+    </div>
+    <div id="ext-area"></div>`;
+  if(EXT) _extRender();
+}
+const _EXT_ST={
+  lancado:{t:'Já lançado', bg:'#ECEFF1', c:'#546E7A'},
+  receber:{t:'Conta a receber', bg:'#E8F5E9', c:'#2E7D32'},
+  pagar:{t:'Conta a pagar', bg:'#E3F2FD', c:'#1565C0'},
+  historico:{t:'Pelo histórico', bg:'#EDE7F6', c:'#5E35B1'},
+  regra:{t:'Tarifa', bg:'#E3F2FD', c:'#1565C0'},
+  naolancar:{t:'Não lançar', bg:'#FFF3E0', c:'#B26A00'},
+  revisar:{t:'Revisar', bg:'#FFEBEE', c:'#C62828'},
+};
+let _extOpcCache=null;
+function _extOpcoes(){
+  if(_extOpcCache) return _extOpcCache;
+  const op=l=>l.map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('');
+  const os=(D.os||[]).filter(o=>!o.arquivada).sort((a,b)=>(Number(b.numero_os)||0)-(Number(a.numero_os)||0));
+  _extOpcCache={
+    RECEITA: op(categoriasReceita()),
+    DESPESA: op(categoriasDespesa()),
+    os: os.map(o=>`<option value="${esc(o.numero_os)}">#${esc(o.numero_os)} — ${esc(o.cliente_nome||'')}${/FINALIZADO/i.test(o.status||'')?' (finalizada)':''}</option>`).join(''),
+  };
+  return _extOpcCache;
+}
+function _extSelCat(i){
+  const s=EXT.sugs[i], o=_extOpcoes();
+  let html=`<option value="">— escolher —</option>`+o[s.tipo];
+  if(s.categoria && !html.includes(`value="${esc(s.categoria)}"`)) html+=`<option value="${esc(s.categoria)}">${esc(s.categoria)}</option>`;
+  return `<select id="ext-cat-${i}" style="min-width:190px;font-size:12px" onchange="_extMexeu(${i})">${html.replace(`value="${esc(s.categoria)}"`,`value="${esc(s.categoria)}" selected`)}</select>`;
+}
+function _extSelOS(i){
+  const s=EXT.sugs[i], o=_extOpcoes();
+  const val = s.os ? String(s.os) : (s.indireta?'IND':'');
+  let html=`<option value="">Pendente (sem OS)</option><option value="IND">Indireta (geral / administrativo)</option>`+o.os;
+  if(s.os && !html.includes(`value="${esc(s.os)}"`)) html+=`<option value="${esc(s.os)}">#${esc(s.os)}</option>`;
+  return `<select id="ext-os-${i}" style="min-width:170px;font-size:12px" onchange="_extMexeu(${i})">${html.replace(`value="${esc(val)}"`,`value="${esc(val)}" selected`)}</select>`;
+}
+function _extSelVinc(i){
+  const m=EXT.parse.movs[i], s=EXT.sugs[i];
+  if(s.boletos) return `<div class="text-xs">${s.boletos.map(b=>`• ${esc(b.cliente)} ${fmtBRL(b.valor)}${b.os?` (OS #${esc(b.os)})`:''}`).join('<br>')}</div><input type="hidden" id="ext-vinc-${i}" value="${esc(s.vinculo)}">`;
+  let ops=`<option value="">— nenhuma —</option>`;
+  if(m.dc==='C'){
+    (D.receber||[]).filter(r=>!/RECEBIDO/.test(r.status||'') && Math.abs((Number(r.valor||0)-Number(r.valor_recebido||0))-m.valor)<0.01)
+      .forEach(r=>ops+=`<option value="rec:${r.id}">${esc(r.cliente_nome||'')} · venc. ${fmtData(r.vencimento)}</option>`);
+  } else {
+    (D.pagar||[]).filter(p=>p.status!=='PAGO' && Math.abs(Number(p.valor||0)-m.valor)<0.01)
+      .forEach(p=>ops+=`<option value="pag:${p.id}">${esc(p.fornecedor||'')} · venc. ${fmtData(p.data_vencimento)}</option>`);
+  }
+  if(s.vinculo) ops=ops.replace(`value="${s.vinculo}"`,`value="${s.vinculo}" selected`);
+  return `<select id="ext-vinc-${i}" style="min-width:150px;font-size:12px" onchange="_extMexeu(${i})">${ops}</select>`;
+}
+function _extRender(){
+  const area=document.getElementById('ext-area'); if(!area||!EXT) return;
+  _extOpcCache=null;
+  const P=EXT.parse, S=EXT.sugs;
+  const cont={}; S.forEach(s=>cont[s.status]=(cont[s.status]||0)+1);
+  const ent=P.movs.filter(m=>m.dc==='C').reduce((a,m)=>a+m.valor,0), sai=P.movs.filter(m=>m.dc==='D').reduce((a,m)=>a+m.valor,0);
+  const conf = P.conferencia.dias.length
+    ? (P.conferencia.ok ? `<span style="color:#2E7D32">✓ saldos de todos os ${P.conferencia.dias.length} dias conferem com o extrato</span>`
+                        : `<span style="color:#C62828">⚠️ algum saldo diário não bateu — pode ter faltado um movimento na leitura; confira com o PDF</span>`)
+    : '';
+  const filtros=[['','Todos',S.length],['revisar','A revisar',cont.revisar||0],['prontos','Prontos',S.length-(cont.revisar||0)-(cont.lancado||0)-(cont.naolancar||0)],['lancado','Já lançados',cont.lancado||0]];
+  const passa=s=> !EXT.filtro || (EXT.filtro==='prontos' ? !['revisar','lancado','naolancar'].includes(s.status) : s.status===EXT.filtro);
+  area.innerHTML=`
+    <div class="card">
+      <div class="flex flex-between" style="flex-wrap:wrap;gap:10px">
+        <div>
+          <div style="font-weight:600;color:var(--azul)">${esc(EXT.arquivo)}</div>
+          <div class="text-sm text-muted">Conta ${esc(P.conta||'')} · período ${P.periodo?fmtData(P.periodo.ini)+' a '+fmtData(P.periodo.fim):'?'} · saldo anterior ${fmtBRL(P.saldoAnterior||0)} → final ${fmtBRL(P.saldoFinal||0)}</div>
+          <div class="text-sm">${conf}</div>
+        </div>
+        <div class="text-sm" style="text-align:right">${P.movs.length} movimentos · <span style="color:#2E7D32">entradas ${fmtBRL(ent)}</span> · <span style="color:#C62828">saídas ${fmtBRL(sai)}</span>
+          ${P.futuros.length?`<div class="text-xs text-muted">Lançamentos futuros no extrato (não entram agora): ${P.futuros.map(f=>esc(f.data+' '+f.hist+' '+fmtBRL(f.valor))).join('; ')}</div>`:''}</div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="flex flex-between" style="flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px">
+        <div class="tabs" style="margin:0">${filtros.map(([k,t,n])=>`<div class="tab ${EXT.filtro===k?'active':''}" onclick="EXT.filtro='${k}';_extGuardaEdicoes();_extRender()">${t} (${n})</div>`).join('')}</div>
+        <div class="flex gap-8" style="align-items:center">
+          <span class="text-sm"><b id="ext-nmarc">0</b> marcado(s) · <b id="ext-tmarc">R$ 0,00</b></span>
+          <button class="btn btn-primary" onclick="lancarExtrato()">${icon('check',16)} Lançar marcados no fluxo</button>
+        </div>
+      </div>
+      <div class="table-wrap" style="max-height:72vh"><table style="font-size:12px"><thead><tr>
+        <th style="width:26px"><input type="checkbox" onchange="_extMarcarTodos(this.checked)" title="Marcar/desmarcar os visíveis (menos os já lançados)"></th>
+        <th>Data</th><th>Extrato</th><th class="td-num">Valor</th><th>Sugestão</th><th>Cliente / fornecedor</th><th>Categoria</th><th>OS</th><th>Conta a receber/pagar</th><th>Observação</th>
+      </tr></thead><tbody>
+      ${P.movs.map((m,i)=>{ const s=S[i]; if(!passa(s)) return ''; const st=_EXT_ST[s.status]||_EXT_ST.revisar;
+        return `<tr id="ext-row-${i}" style="${s.status==='lancado'?'opacity:.55':''}">
+          <td><input type="checkbox" id="ext-chk-${i}" ${s.marcado?'checked':''} onchange="_extConta()"></td>
+          <td style="white-space:nowrap">${fmtData(m.data)}</td>
+          <td style="min-width:180px"><b>${esc(m.nome||m.hist)}</b><div class="text-xs text-muted">${esc(m.hist)}${m.docPessoa?' · '+esc(m.docPessoa):''}${m.descr?'<br>'+esc(m.descr):''}</div></td>
+          <td class="td-num" style="white-space:nowrap;font-weight:600;color:${m.dc==='C'?'#2E7D32':'#C62828'}">${m.dc==='C'?'+':'−'} ${fmtBRL(m.valor)}</td>
+          <td style="min-width:170px"><span style="display:inline-block;font-size:10px;font-weight:700;padding:2px 8px;border-radius:10px;background:${st.bg};color:${st.c}">${st.t}</span><div class="text-xs text-muted" style="margin-top:3px">${esc(s.motivo)}</div></td>
+          <td><input type="text" id="ext-nome-${i}" value="${esc(s.nome)}" style="min-width:150px;font-size:12px" onchange="_extMexeu(${i})"></td>
+          <td>${_extSelCat(i)}</td>
+          <td>${_extSelOS(i)}</td>
+          <td>${_extSelVinc(i)}</td>
+          <td><input type="text" id="ext-obs-${i}" value="${esc(s.obs||m.descr||'')}" style="min-width:140px;font-size:12px"></td>
+        </tr>`;}).join('')}
+      </tbody></table></div>
+    </div>`;
+  _extConta();
+}
+// Guarda o que foi editado nas linhas visíveis antes de redesenhar (troca de filtro)
+function _extGuardaEdicoes(){
+  if(!EXT) return;
+  EXT.sugs.forEach((s,i)=>{
+    const g=id=>document.getElementById(id);
+    if(!g('ext-chk-'+i)) return;
+    s.marcado=g('ext-chk-'+i).checked; s.nome=g('ext-nome-'+i).value; s.categoria=g('ext-cat-'+i).value;
+    const os=g('ext-os-'+i).value; s.os = os==='IND'?'':os; s.indireta = os==='IND';
+    s.vinculo=g('ext-vinc-'+i).value; s.obs=g('ext-obs-'+i).value;
+  });
+}
+function _extMexeu(i){
+  const c=document.getElementById('ext-chk-'+i);
+  if(c && EXT.sugs[i].status!=='lancado') c.checked=true;
+  _extConta();
+}
+function _extMarcarTodos(v){
+  EXT.parse.movs.forEach((m,i)=>{ const c=document.getElementById('ext-chk-'+i); if(c && EXT.sugs[i].status!=='lancado') c.checked=v; });
+  _extConta();
+}
+function _extConta(){
+  if(!EXT) return;
+  _extGuardaEdicoes();
+  const marc=EXT.sugs.map((s,i)=>s.marcado?EXT.parse.movs[i]:null).filter(Boolean);
+  const n=document.getElementById('ext-nmarc'), t=document.getElementById('ext-tmarc');
+  if(n) n.textContent=marc.length;
+  if(t) t.textContent=fmtBRL(marc.reduce((a,m)=>a+(m.dc==='C'?m.valor:-m.valor),0));
+}
+async function lancarExtrato(){
+  if(typeof exigeOnline==='function' && !exigeOnline()) return;
+  _extGuardaEdicoes();
+  const P=EXT.parse, S=EXT.sugs;
+  const sel=S.map((s,i)=>s.marcado?i:-1).filter(i=>i>=0);
+  if(!sel.length){ alert('Marque pelo menos um movimento.'); return; }
+  const faltando=sel.filter(i=>!S[i].boletos && (!S[i].categoria || !S[i].nome.trim()));
+  if(faltando.length){
+    alert(`Faltam dados em ${faltando.length} movimento(s) marcado(s) — preencha cliente/fornecedor e categoria:\n\n`+faltando.slice(0,12).map(i=>`• ${fmtData(P.movs[i].data)} ${P.movs[i].nome||P.movs[i].hist} ${fmtBRL(P.movs[i].valor)}`).join('\n'));
+    EXT.filtro=''; _extRender();
+    faltando.forEach(i=>{ const r=document.getElementById('ext-row-'+i); if(r) r.style.background='#FFF3E0'; });
+    return;
+  }
+  const dup=sel.filter(i=>S[i].status==='lancado').length;
+  const tot=sel.reduce((a,i)=>a+(P.movs[i].dc==='C'?P.movs[i].valor:-P.movs[i].valor),0);
+  if(!confirm(`Lançar ${sel.length} movimento(s) no fluxo de caixa (saldo líquido ${fmtBRL(tot)})?`+(dup?`\n\n⚠️ ${dup} deles parecem JÁ estar no fluxo — vão ficar duplicados.`:'')+`\n\nAs contas a receber/pagar vinculadas recebem baixa.`)) return;
+  let ok=0; const erros=[];
+  for(const i of sel){
+    try{ if(await _extLancarUm(P.movs[i], S[i])) ok++; else erros.push(i); }
+    catch(e){ console.error(e); erros.push(i); }
+  }
+  await carregarTudo();
+  EXT.sugs=_extMontarSugestoes(P.movs);
+  // o que falhou continua marcado para tentar de novo
+  erros.forEach(i=>{ EXT.sugs[i].marcado=true; });
+  _extRender();
+  alert(`✅ ${ok} movimento(s) lançado(s) no fluxo.`+(erros.length?`\n⚠️ ${erros.length} não foram gravados — continuam marcados na lista.`:''));
+}
+async function _extInserirFluxo(dados){
+  _normalizaCategoriaPayload('fluxo_caixa', dados);
+  const {data, error}=await sb.from('fluxo_caixa').insert([dados]).select().single();
+  if(error){ console.error('fluxo', error); return null; }
+  return data;
+}
+async function _extLancarUm(m, s){
+  const base={ data_movimento:m.data, tipo:s.tipo, mes:parseInt(m.data.slice(5,7)), ano:parseInt(m.data.slice(0,4)), forma_conta:'conta' };
+  // Crédito de vários boletos: um lançamento por boleto, cada um com baixa na sua conta
+  if(s.boletos){
+    for(const b of s.boletos){
+      const dados={ ...base, cliente:b.cliente, valor:b.valor, categoria:_extCatReceitaOS(b.os), conta_receber_id:b.id, observacao:s.obs||'Boleto (crédito de cobrança Sicoob)' };
+      if(b.os) dados.os_id=parseInt(b.os); else dados.classificacao='pendente';
+      if(!await _extInserirFluxo(dados)) return false;
+      await _aplicarRecebimento(b.id, b.valor);
+    }
+    return true;
+  }
+  const osNum = s.os ? parseInt(s.os) : null;
+  const oRef = osNum ? (D.os||[]).find(x=>String(x.numero_os)===String(osNum)) : null;
+  const dados={ ...base, valor:m.valor, categoria:s.categoria, observacao:s.obs||'' };
+  if(s.tipo==='DESPESA'){ dados.fornecedor=s.nome.trim(); dados.cliente=oRef?(oRef.cliente_nome||''):''; }
+  else dados.cliente=s.nome.trim();
+  if(osNum) dados.os_id=osNum; else dados.classificacao = s.indireta ? 'indireta' : 'pendente';
+  if(s.cnpj) dados.cnpj=s.cnpj;
+  const [tv, idv]=String(s.vinculo||'').split(':');
+  if(tv==='rec' && idv) dados.conta_receber_id=parseInt(idv);
+  if(tv==='pag' && idv) dados.conta_pagar_id=parseInt(idv);
+  if(!await _extInserirFluxo(dados)) return false;
+  if(dados.conta_receber_id){
+    const contaR=(D.receber||[]).find(x=>x.id===dados.conta_receber_id);
+    const extras = (oRef && contaR && !contaR.os_id) ? {os_id:oRef.id} : {};
+    await _aplicarRecebimento(dados.conta_receber_id, m.valor, extras);
+  }
+  if(dados.conta_pagar_id) await sbUpdate('contas_pagar',{status:'PAGO'},'id',dados.conta_pagar_id);
+  return true;
+}
+
+// ── Leitura do PDF: texto em linhas (agrupa pedaços pela altura na página) ──
+async function _extratoLinhasPDF(pdfjs, dados){
+  const doc = await pdfjs.getDocument({data:dados}).promise;
+  const linhas=[];
+  for(let p=1;p<=doc.numPages;p++){
+    const pg = await doc.getPage(p);
+    const tc = await pg.getTextContent();
+    const grupos=[];
+    tc.items.forEach(it=>{
+      const s=String(it.str||''); if(!s.trim()) return;
+      const x=it.transform[4], y=it.transform[5];
+      let g=grupos.find(g=>Math.abs(g.y-y)<2.5);
+      if(!g){ g={y, itens:[]}; grupos.push(g); }
+      g.itens.push({x, s, w:it.width||0});
+    });
+    grupos.sort((a,b)=>b.y-a.y).forEach(g=>{
+      g.itens.sort((a,b)=>a.x-b.x);
+      let txt='', fim=null;
+      g.itens.forEach(i=>{
+        if(fim!==null && i.x-fim>1.5 && !txt.endsWith(' ')) txt+=' ';
+        txt+=i.s; fim=i.x+i.w;
+      });
+      linhas.push(txt.replace(/\s+/g,' ').trim());
+    });
+  }
+  return linhas;
+}
+
+// ── Interpreta o extrato do Sicoob (SISBR) ──
+function _brNum(s){ return parseFloat(String(s).replace(/\./g,'').replace(',','.'))||0; }
+function _extratoParse(linhas){
+  const r={ periodo:null, conta:'', saldoAnterior:null, saldoFinal:null, movs:[], futuros:[], conferencia:{ok:true, dias:[]} };
+  const mPer=linhas.join('\n').match(/PER[IÍ]ODO:\s*(\d{2})\/(\d{2})\/(\d{4})\s*-\s*(\d{2})\/(\d{2})\/(\d{4})/);
+  if(mPer) r.periodo={ ini:`${mPer[3]}-${mPer[2]}-${mPer[1]}`, fim:`${mPer[6]}-${mPer[5]}-${mPer[4]}` };
+  const mConta=linhas.join('\n').match(/CONTA:\s*([\d.\-]+)/); if(mConta) r.conta=mConta[1];
+  const anoFim = r.periodo ? parseInt(r.periodo.fim.slice(0,4)) : new Date().getFullYear();
+  const mesFim = r.periodo ? parseInt(r.periodo.fim.slice(5,7)) : 12;
+  const dataISO=(dm)=>{ const [d,m]=dm.split('/').map(Number); const a = m>mesFim ? anoFim-1 : anoFim; return `${a}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`; };
+  const reMov=/^(\d{2}\/\d{2})\s+(.+?)\s+([\d.]+,\d{2})\s*([CD*])$/;
+  let fase='antes', atual=null, saldo=null;
+  const fecha=()=>{ if(atual){ r.movs.push(atual); atual=null; } };
+  for(const ln of linhas){
+    if(/HIST[ÓO]RICO DE MOVIMENTA/.test(ln)){ fase='movs'; continue; }
+    if(fase==='movs' && /^RESUMO\b/.test(ln)){ fecha(); fase='resumo'; continue; }
+    if(/^LAN[ÇC]AMENTOS FUTUROS/.test(ln)){ fecha(); fase='futuros'; continue; }
+    if(fase==='futuros'){
+      const mf=ln.match(/^(\d{2}\/\d{2}\/\d{2,4})\s+(.+?)\s+([\d.]+,\d{2})\s*([CD])$/);
+      if(mf) r.futuros.push({data:mf[1], hist:mf[2], valor:_brNum(mf[3]), dc:mf[4]});
+      if(/^LIMITES|^SAC:/.test(ln)) fase='fim';
+      continue;
+    }
+    if(fase!=='movs') continue;
+    const m=ln.match(reMov);
+    if(m){
+      fecha();
+      const hist=m[2].trim(), valor=_brNum(m[3]), dc=m[4];
+      if(/SALDO ANTERIOR/.test(hist)){ r.saldoAnterior = dc==='D'?-valor:valor; saldo=r.saldoAnterior; continue; }
+      if(/SALDO BLOQ/.test(hist)) continue;
+      if(/SALDO DO DIA/.test(hist)){
+        const esperado = dc==='D'?-valor:valor;
+        const ok = saldo!==null && Math.abs(saldo-esperado)<0.01;
+        r.conferencia.dias.push({data:dataISO(m[1]), esperado, calculado:saldo, ok});
+        if(!ok) r.conferencia.ok=false;
+        r.saldoFinal=esperado; saldo=esperado;
+        continue;
+      }
+      if(dc==='*') continue;
+      atual={ data:dataISO(m[1]), hist, valor, dc, nome:'', docPessoa:'', descr:[], doc:'' };
+      if(saldo!==null) saldo=Math.round((saldo + (dc==='C'?valor:-valor))*100)/100;
+      continue;
+    }
+    if(!atual) continue;
+    if(/^Pix (enviado|recebido)$/i.test(ln)) continue;
+    const md=ln.match(/^DOC\.:\s*(.*)$/); if(md){ atual.doc=md[1].trim(); continue; }
+    if(/^\d{2}\.\d{3}\.\d{3}\s?\/?\d{4}-\d{2}$/.test(ln)){ atual.docPessoa=ln.replace(/\s/,'/'); continue; }
+    if(/^\*{3}\.\d{3}\.\d{3}-\*{2}$/.test(ln)){ atual.docPessoa=ln; continue; }
+    if(!atual.nome){ atual.nome=ln.replace(/^\d{8}\s+/,''); continue; }
+    atual.descr.push(ln);
+  }
+  fecha();
+  r.movs.forEach((x,i)=>{ x.idx=i; x.descr=x.descr.join(' '); });
+  return r;
+}
+
+// ── Sugestões para cada movimento do extrato ──
+// Usa: histórico do fluxo (mesmo fornecedor/cliente → mesma categoria),
+// contas a receber/pagar em aberto (pelo valor e data), regras de tarifas
+// do Sicoob e detecção de lançamento já existente (mesma data/valor/tipo).
+function _extTokens(s){ return _normBusca(s).split(' ').filter(t=>t.length>=3 && !['ltda','me','eireli','s/a','sa','cia','com','comercio','de','da','do','dos','das','epp'].includes(t)); }
+// Quanto o nome do ERP "cabe" no nome do extrato (0..1). Aceita abreviação
+// por prefixo (ex.: "BATIST" em "Batista") e nomes cortados pelo banco.
+function _extSimNome(nomeErp, nomeExt){
+  const a=_extTokens(nomeErp), b=_extTokens(nomeExt);
+  if(!a.length || !b.length) return 0;
+  const casa=(t,lista)=>lista.some(u=>u===t || (t.length>=4 && u.length>=4 && (u.startsWith(t)||t.startsWith(u))));
+  const ab=a.filter(t=>casa(t,b)).length, ba=b.filter(t=>casa(t,a)).length;
+  if(!ab) return 0;
+  // precisa casar a maior parte do menor dos dois nomes e pelo menos 2 palavras (ou o nome inteiro, se tiver 1)
+  const menor=Math.min(a.length,b.length);
+  const casadas=Math.min(ab,ba);
+  if(casadas < Math.min(2,menor)) return 0;
+  return casadas/Math.max(menor,1);
+}
+const _extDig=s=>String(s||'').replace(/\D/g,'');
+function _extDiasEntre(a,b){ return Math.round((new Date(a+'T12:00:00')-new Date(b+'T12:00:00'))/86400000); }
+function _extOsAberta(numOS){
+  const o=(D.os||[]).find(x=>String(x.numero_os)===String(numOS));
+  return o && !o.arquivada && !/FINALIZADO|CANCEL/i.test(o.status||'') ? o : null;
+}
+
+// Monta o índice do histórico uma vez por importação
+function _extIndiceHistorico(){
+  const porNome={}, porCnpj={}, porObs=[];
+  (D.fluxo||[]).slice().sort((a,b)=>String(b.data_movimento).localeCompare(String(a.data_movimento))).forEach(f=>{
+    const nome = f.tipo==='DESPESA' ? (f.fornecedor||f.cliente) : f.cliente;
+    if(nome){ const k=_normBusca(nome); (porNome[k]=porNome[k]||{nome, tipo:f.tipo, ult:[]}).ult.push(f); }
+    const d=_extDig(f.cnpj); if(d.length===14) (porCnpj[d]=porCnpj[d]||[]).push(f);
+    if(f.observacao && /^[A-Z.]{6,}/.test(f.observacao)) porObs.push(f);
+  });
+  return {porNome, porCnpj, porObs};
+}
+
+function _extSugerir(m, ctx){
+  const tipo = m.dc==='C' ? 'RECEITA' : 'DESPESA';
+  const s={ tipo, nome:m.nome||'', categoria:'', os:'', indireta:false, vinculo:'', obs:'', motivo:'', status:'revisar', marcado:true, cnpj:'' };
+  const cnpj=_extDig(m.docPessoa); if(cnpj.length===14) s.cnpj=m.docPessoa;
+  const H=m.hist.toUpperCase();
+
+  // 1) Regras fixas do banco
+  if(/TARIFA COBRAN/.test(H)){ Object.assign(s,{nome:'SICOOB', categoria:'TARIFAS BANCÁRIAS › Taxa de boleto', indireta:true, status:'regra', motivo:`Tarifa de cobrança (${Math.round(m.valor/3.5)} boleto(s) de R$ 3,50)`}); return s; }
+  if(/PACOTE SERVI|CESTA|TARIFA|TAR\./.test(H) && m.dc==='D'){ Object.assign(s,{nome:'SICOOB', categoria:'TARIFAS BANCÁRIAS › Custo de conta', indireta:true, status:'regra', motivo:'Tarifa do pacote de serviços'}); return s; }
+  if(/CONV\.DEM|MASTERCARD|VISA|FATURA/.test(H+' '+m.doc) && m.dc==='D'){
+    Object.assign(s,{nome:'SICOOB MASTERCARD', categoria:'CARTÃO DE CRÉDITO › Fatura não detalhada', indireta:true, status:'naolancar', marcado:false,
+      motivo:'Pagamento da fatura do cartão — os gastos já entram item a item pela aba Cartão. Lançar aqui duplicaria a despesa.'});
+    return s;
+  }
+
+  // 2) Crédito de cobrança (boletos): procura o conjunto de boletos em aberto que soma o valor
+  if(/CR[ÉE]D\.?LIQ\.?COBRAN/.test(H)){
+    const tar = ctx.tarifasDia[m.data]||0;
+    const qtd = tar ? Math.round(tar/3.5) : 0;
+    const abertos=(D.receber||[]).filter(r=>!/RECEBIDO/.test(r.status||'') && !ctx.usadosRec.has(r.id))
+      .map(r=>({r, falta:Math.round((Number(r.valor||0)-Number(r.valor_recebido||0))*100)/100}))
+      .filter(x=>x.falta>0 && x.r.vencimento && _extDiasEntre(m.data,x.r.vencimento)<=60 && _extDiasEntre(x.r.vencimento,m.data)<=10)
+      .sort((a,b)=>(/boleto/i.test(b.r.forma_pagamento||'')?1:0)-(/boleto/i.test(a.r.forma_pagamento||'')?1:0));
+    const alvo=Math.round(m.valor*100);
+    let achado=null;
+    const busca=(i,soma,esc)=>{
+      if(achado) return;
+      if(soma===alvo && (!qtd || esc.length===qtd)){ achado=esc.slice(); return; }
+      if(soma>alvo || i>=abertos.length || (qtd && esc.length>=qtd) || esc.length>=8) return;
+      esc.push(abertos[i]); busca(i+1, soma+Math.round(abertos[i].falta*100), esc); esc.pop();
+      busca(i+1, soma, esc);
+    };
+    if(abertos.length<=40) busca(0,0,[]);
+    if(achado){
+      achado.forEach(x=>ctx.usadosRec.add(x.r.id));
+      Object.assign(s,{status:'receber', vinculo:'rec:'+achado.map(x=>x.r.id).join(','), nome:achado.map(x=>x.r.cliente_nome).join(' + '),
+        motivo:`Bate com ${achado.length} boleto(s) em aberto: `+achado.map(x=>`${x.r.cliente_nome} ${fmtBRL(x.falta)}`).join('; ')});
+      s.boletos=achado.map(x=>({id:x.r.id, cliente:x.r.cliente_nome, valor:x.falta, os:_extNumOSdaConta(x.r)}));
+    } else {
+      Object.assign(s,{nome:'Boletos (cobrança Sicoob)', categoria:'RECEBIMENTO', motivo:`Crédito de ${qtd||'?'} boleto(s) — não achei a combinação de contas a receber que soma este valor. Confira em Contas a Receber.`});
+    }
+    return s;
+  }
+
+  // 3) Conta a receber (PIX recebido) ou a pagar (débito de boleto/PIX) com o mesmo valor
+  if(m.dc==='C'){
+    const cand=(D.receber||[]).filter(r=>!/RECEBIDO/.test(r.status||'') && !ctx.usadosRec.has(r.id))
+      .map(r=>({r, falta:Math.round((Number(r.valor||0)-Number(r.valor_recebido||0))*100)/100}))
+      .filter(x=>Math.abs(x.falta-m.valor)<0.01)
+      .map(x=>({...x, sim:_extSimNome(x.r.cliente_nome,m.nome), dist:Math.abs(_extDiasEntre(m.data,x.r.vencimento||m.data))}))
+      .sort((a,b)=>b.sim-a.sim || a.dist-b.dist);
+    const c=cand[0];
+    if(c && (c.sim>0 || cand.length===1)){
+      ctx.usadosRec.add(c.r.id);
+      const num=_extNumOSdaConta(c.r);
+      Object.assign(s,{status:'receber', vinculo:'rec:'+c.r.id, nome:c.r.cliente_nome, os:num||'', categoria:_extCatReceitaOS(num),
+        motivo:`Conta a receber em aberto de ${c.r.cliente_nome}, ${fmtBRL(c.falta)}, venc. ${fmtData(c.r.vencimento)}${c.sim?'':' (nome diferente — confira)'}`});
+      return s;
+    }
+  } else {
+    const cand=(D.pagar||[]).filter(p=>p.status!=='PAGO' && !ctx.usadosPag.has(p.id) && Math.abs(Number(p.valor||0)-m.valor)<0.01)
+      .map(p=>({p, sim:_extSimNome(p.fornecedor,m.nome), dist:Math.abs(_extDiasEntre(m.data,p.data_vencimento||m.data))}))
+      .filter(x=>x.dist<=15 || x.sim>0)
+      .sort((a,b)=>b.sim-a.sim || a.dist-b.dist);
+    const c=cand[0];
+    if(c && (c.sim>0 || /BOLETO|T[ÍI]T/.test(H))){
+      ctx.usadosPag.add(c.p.id);
+      Object.assign(s,{status:'pagar', vinculo:'pag:'+c.p.id, nome:c.p.fornecedor, categoria:c.p.categoria||'', indireta:true,
+        motivo:`Conta a pagar em aberto: ${c.p.fornecedor}, ${fmtBRL(c.p.valor)}, venc. ${fmtData(c.p.data_vencimento)}`});
+      return s;
+    }
+  }
+
+  // 4) Histórico: mesmo CNPJ, mesmo nome ou mesma descrição do banco já lançados antes
+  let ref=null, comoAchou='';
+  if(cnpj.length===14 && ctx.idx.porCnpj[cnpj]){ ref=ctx.idx.porCnpj[cnpj].find(f=>f.tipo===tipo)||null; comoAchou='mesmo CNPJ'; }
+  if(!ref && m.nome){
+    let melhor=null, nota=0;
+    Object.values(ctx.idx.porNome).forEach(g=>{
+      const n=_extSimNome(g.nome, m.nome);
+      if(n>nota && g.ult.some(f=>f.tipo===tipo)){ nota=n; melhor=g; }
+    });
+    if(melhor && nota>=0.66){ ref=melhor.ult.find(f=>f.tipo===tipo); comoAchou=`mesmo nome (${melhor.nome})`; }
+  }
+  if(!ref){
+    const hObs=_normBusca(m.hist);
+    ref=ctx.idx.porObs.find(f=>f.tipo===tipo && _normBusca(f.observacao).startsWith(hObs.slice(0,12)))||null;
+    if(ref) comoAchou='mesma descrição do banco';
+  }
+  if(ref){
+    const osAberta = ref.os_id ? _extOsAberta(ref.os_id) : null;
+    Object.assign(s,{ status:'historico',
+      nome: tipo==='DESPESA' ? (ref.fornecedor||ref.cliente||m.nome) : (ref.cliente||m.nome),
+      categoria: ref.categoria||'',
+      os: osAberta ? String(ref.os_id) : '',
+      indireta: !osAberta && ref.classificacao==='indireta',
+      motivo: `Como o último lançamento de ${comoAchou}: ${ref.categoria||'sem categoria'}${ref.os_id?(osAberta?` · OS #${ref.os_id} (ainda aberta)`:` · a OS #${ref.os_id} já foi finalizada, escolha a OS`):''} — em ${fmtData(ref.data_movimento)}`});
+    if(!osAberta && ref.os_id) s.status='revisar';
+    return s;
+  }
+
+  // 5) Compras no débito: palpite pelo nome do estabelecimento
+  if(/COMPRA/.test(H)){
+    if(/POSTO|AUTO POSTO|COMBUST/i.test(m.nome)) Object.assign(s,{categoria:'VEÍCULOS › Combustível', motivo:'Compra no débito em posto — sugerido combustível'});
+    else if(/REST|CHURR|LANCH|PADAR|BAR |PIZZ|CAFE/i.test(m.nome)) Object.assign(s,{categoria:'DESLOCAMENTO › Alimentação', motivo:'Compra no débito em restaurante/lanchonete'});
+  }
+  if(!s.motivo) s.motivo='Não identifiquei — escolha a categoria e a OS (ou marque como indireta).';
+  return s;
+}
+function _extNumOSdaConta(r){
+  if(!r || r.os_id==null) return '';
+  const o=(D.os||[]).find(x=>x.id===r.os_id);
+  return o ? String(o.numero_os) : '';
+}
+function _extCatReceitaOS(numOS){
+  const o=numOS ? (D.os||[]).find(x=>String(x.numero_os)===String(numOS)) : null;
+  return (o && !_osTemDivisao(o) && _servicoDominanteOS(o)) || 'RECEBIMENTO';
+}
+
+// Já lançado? mesma data, tipo e valor no fluxo (conta cada lançamento uma vez só)
+function _extMarcarDuplicados(movs, sugs){
+  const usados=new Set();
+  movs.forEach((m,i)=>{
+    const tipo=m.dc==='C'?'RECEITA':'DESPESA';
+    const doDia=(D.fluxo||[]).filter(f=>f.data_movimento===m.data && f.tipo===tipo && _afetaSaldo(f) && !usados.has(f.id));
+    let f=doDia.find(f=>Math.abs(Number(f.valor||0)-m.valor)<0.01);
+    // boletos agrupados: o crédito pode estar lançado como vários recebimentos do dia
+    if(!f && sugs[i].boletos){
+      const ids=sugs[i].boletos.map(b=>b.id);
+      const ls=doDia.filter(x=>ids.includes(x.conta_receber_id));
+      if(ls.length===ids.length){ ls.forEach(x=>usados.add(x.id)); f=ls[0]; }
+    }
+    if(f){ usados.add(f.id); Object.assign(sugs[i],{status:'lancado', marcado:false, motivo:`Já está no fluxo (lançamento #${f.id}: ${f.categoria||''} · ${f.fornecedor||f.cliente||''})`}); }
+  });
+}
+
+function _extMontarSugestoes(movs){
+  const ctx={ idx:_extIndiceHistorico(), usadosRec:new Set(), usadosPag:new Set(), tarifasDia:{} };
+  movs.forEach(m=>{ if(/TARIFA COBRAN/i.test(m.hist)) ctx.tarifasDia[m.data]=(ctx.tarifasDia[m.data]||0)+m.valor; });
+  const sugs=movs.map(m=>_extSugerir(m,ctx));
+  _extMarcarDuplicados(movs, sugs);
+  // O que precisa de revisão começa desmarcado: marca sozinho quando você mexe na linha
+  sugs.forEach(s=>{ if(s.status==='revisar') s.marcado=false; });
+  return sugs;
 }
 
 function render_auditoria(){
