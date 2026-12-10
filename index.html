@@ -4986,7 +4986,7 @@ async function salvarEditLancamento(id){
   // qualquer classificação antiga que tenha sobrado.
   dados.classificacao = osId ? null : (document.getElementById('efc-indireta')?.checked ? 'indireta' : 'pendente');
   // Pagamento consolidado do Diário de Equipe: sem OS e sem marcar indireta, continua rateado pelo diário
-  { const orig=D.fluxo.find(x=>x.id===id); if(orig && orig.classificacao==='rateio_diario' && !osId && dados.classificacao==='pendente') dados.classificacao='rateio_diario'; }
+  { const orig=D.fluxo.find(x=>x.id===id); if(orig && ['rateio_diario','fatura_cartao'].includes(orig.classificacao) && !osId && dados.classificacao==='pendente') dados.classificacao=orig.classificacao; }
   dados.conta_receber_id = vinculoNovo;
   dados.cnpj = (document.getElementById('efc-cnpj')?.value||'').trim();
   dados.forma_conta = document.getElementById('efc-forma-conta')?.value || 'conta';
@@ -5628,6 +5628,7 @@ async function importarFaturaPDF(arquivo){
     const r=_faturaParse(linhas);
     if(!r.itens.length){ alert('Não encontrei compras neste PDF. Por enquanto o leitor conhece a fatura do Nubank.'); return; }
     r.itens.forEach(it=>{ it.categoria=_faturaSugereCategoria(it.descricao); it.dup=_faturaJaLancada(it); it.marcado=!it.pagamento && it.valor>0 && !it.dup; it.diario=_deOSDoCartao(it.data); });
+    if(r.vencimento && r.mes && r.ano) try{ localStorage.setItem('cartaoVenc_'+r.ano+'-'+String(r.mes).padStart(2,'0'), r.vencimento); }catch(e){}
     _FAT=r; _faturaModal();
   }catch(e){ console.error(e); alert('Não consegui ler o PDF: '+(e.message||e)); }
   finally{ const inp=document.getElementById('fat-file'); if(inp) inp.value=''; }
@@ -5769,7 +5770,7 @@ function render_cartao(){
     <p class="text-xs text-muted" style="margin:-4px 0 10px">Confira se o valor da fatura que chegou bate com o total lançado. Se não bater, ajusta os itens antes de fechar (pode faltar lançar alguma compra, ou ter juros/IOF/anuidade — nesse caso lance um item extra pra cobrir a diferença).</p>
     <div class="form-grid">
       <div class="form-group"><label>Valor real da fatura (R$)</label><input type="number" id="ci-fatura-valor" step="0.01" value="${totalAberto.toFixed(2)}" oninput="_conferirFaturaCartao()"></div>
-      <div class="form-group"><label>Data do pagamento da fatura</label><input type="date" id="ci-fatura-data" value="${hoje()}"></div>
+      <div class="form-group"><label>Data do pagamento da fatura <span style="color:var(--vermelho)">*</span></label><input type="date" id="ci-fatura-data" value="${(()=>{try{return localStorage.getItem('cartaoVenc_'+anoAtual+'-'+String(mesAtual).padStart(2,'0'))||'';}catch(e){return '';}})()}" style="border:2px solid var(--amarelo)"><div class="text-xs text-muted" style="margin-top:3px">Data em que a fatura foi paga (sai assim no Fluxo e no extrato). Vem preenchida com o vencimento lido no PDF; confira.</div></div>
     </div>
     <div id="ci-conferencia" style="margin-top:8px"></div>
     <button class="btn btn-success" style="margin-top:10px" onclick="fecharFaturaCartao(${mesAtual},${anoAtual})">${icon('check',16)} Fechar Fatura e Lançar no Fluxo de Caixa</button>
@@ -5996,7 +5997,7 @@ async function fecharFaturaCartao(mes, ano){
   const itens = D.cartao_itens.filter(i=>!i.fechado && Number(i.mes)===mes && Number(i.ano)===ano);
   if(!itens.length){ alert('Não há itens em aberto neste mês.'); return; }
   const dataFatura = document.getElementById('ci-fatura-data').value;
-  if(!dataFatura){ alert('Informe a data do pagamento da fatura.'); return; }
+  if(!dataFatura){ alert('Informe a data em que a fatura foi paga.'); document.getElementById('ci-fatura-data')?.focus(); return; }
   const total = Math.round(itens.reduce((a,i)=>a+Number(i.valor||0),0)*100)/100;
   const chave=`CC:${ano}-${String(mes).padStart(2,'0')}`;
   const jaTem=(D.fluxo||[]).find(f=>f.classificacao==='fatura_cartao' && f.rateio_id===chave);
