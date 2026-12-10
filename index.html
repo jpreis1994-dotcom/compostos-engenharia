@@ -5544,6 +5544,7 @@ const ESTRUTURA_DESPESA_PADRAO = [
   ['FRETE',''],
   ['CARTÃO DE CRÉDITO','Fatura não detalhada'],
   ['OUTRAS DESPESAS','A identificar'],
+  ['OUTRAS DESPESAS','Outras despesas'],
   ['RETIRADAS (PROPRIETÁRIO)',''],
 ];
 function estruturaDespesa(){
@@ -5638,11 +5639,11 @@ function _faturaModal(){
   const confere = r.totalCompras==null ? '' : (Math.abs(soma-r.totalCompras)<0.01
     ? alertaBox('success',`<span>Li <b>${r.itens.filter(i=>!i.pagamento&&i.valor>0).length}</b> compras somando <b>${fmtBRL(soma)}</b> — bate com o total de compras da fatura.</span>`)
     : alertaBox('warning',`<span>As compras lidas somam <b>${fmtBRL(soma)}</b>, mas a fatura diz <b>${fmtBRL(r.totalCompras)}</b>. Confira antes de importar.</span>`));
-  const dica=it=>{ const ps=it.diario||[]; if(!ps.length) return '<span class="text-muted">—</span>';
+  const dica=it=>{ const ps=it.diario||[]; if(!ps.length) return _ciClassifSemOS(it.data,null)==='indireta'?'<span class="text-xs">indireta</span>':'<span class="badge badge-amarelo">pendente</span>';
     return ps.map(p=>p.os_numero?'#'+p.os_numero:'s/OS').join(' + ')+(ps.length>1?' <span class="badge badge-amarelo">÷'+ps.length+'</span>':''); };
   abrirModal(`📄 Importar fatura ${r.banco?'— '+r.banco:''} ${r.mes?MESES[r.mes]+'/'+r.ano:''} (beta)`,`
     ${confere}
-    <p class="text-xs text-muted" style="margin:6px 0 10px">Os itens entram na fatura de <b>${r.mes?MESES[r.mes]+'/'+r.ano:'?'}</b> (vencimento ${r.vencimento?fmtData(r.vencimento):'?'}). A OS vem do Diário de Equipe (quem estava com o cartão no dia); dia com várias OS divide em partes iguais. Sem dia no Diário, fica pendente. Itens já lançados e pagamentos da fatura vêm desmarcados.</p>
+    <p class="text-xs text-muted" style="margin:6px 0 10px">Os itens entram na fatura de <b>${r.mes?MESES[r.mes]+'/'+r.ano:'?'}</b> (vencimento ${r.vencimento?fmtData(r.vencimento):'?'}). A OS vem do Diário de Equipe (quem estava com o cartão no dia); dia com várias OS divide em partes iguais. Dia sem OS (sem OS, folga, fim de semana) entra como indireta; fica pendente só o dia útil ainda não lançado no Diário e o posto com OS a abrir. Itens já lançados e pagamentos da fatura vêm desmarcados.</p>
     <div style="margin-bottom:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm btn-outline" onclick="_fatMarcarTodos(true)">Marcar todos</button><button class="btn btn-sm btn-outline" onclick="_fatMarcarTodos(false)">Desmarcar todos</button></div>
     <div class="table-wrap" style="max-height:55vh;overflow:auto"><table style="font-size:12px"><thead><tr><th></th><th>Data</th><th>Descrição</th><th class="td-num">Valor</th><th>Categoria</th><th>OS (diário)</th></tr></thead><tbody>
     ${r.itens.map((it,i)=>`<tr style="${it.pagamento||it.valor<0?'opacity:.55':''}">
@@ -5672,10 +5673,10 @@ async function _fatImportar(){
     const desc=it.descricao+(it.parcela&&!/parcela/i.test(it.descricao)?` (parcela ${it.parcela})`:'');
     const base={data:it.data, categoria:it.categoria, mes:r.mes, ano:r.ano, fechado:false};
     const linhas = partes.length ? _ciPartesIguais(it.valor, partes.length).map((v,n)=>({
-        ...base, valor:v, os_id:partes[n].os_numero||null, classificacao:partes[n].os_numero?null:'pendente',
+        ...base, valor:v, os_id:partes[n].os_numero||null, classificacao:partes[n].os_numero?null:_ciClassifSemOS(it.data,partes[n]),
         responsavel:partes[n].quem||null,
         descricao: (partes.length>1?`${desc} (${n+1}/${partes.length})`:desc) + (partes[n].os_numero?'':` — ${partes[n].observacao||'sem OS no diário'}`) }))
-      : [{...base, valor:it.valor, os_id:null, classificacao:'pendente', responsavel:it.cartao?('Cartão final '+it.cartao):null, descricao:desc}];
+      : [{...base, valor:it.valor, os_id:null, classificacao:_ciClassifSemOS(it.data,null), responsavel:it.cartao?('Cartão final '+it.cartao):null, descricao:desc}];
     for(const l of linhas){ if(await sbInsert('cartao_itens',l)) ok++; else erros++; }
   }
   fecharModal(); _FAT=null;
@@ -5822,6 +5823,19 @@ function _deOSDoCartao(data){
     .map(l=>({os_numero:l.situacao==='OS'?l.os_numero:null, observacao:l.observacao||(l.situacao==='SEM_OS'?'trabalhou sem OS':''), quem}));
 }
 // Divide em n partes iguais em centavos; a diferença de arredondamento vai na última.
+// Compra de cartão sem OS pelo Diário: vira INDIRETA (regra de dez/2026) quando
+// o dia foi "sem OS", folga, fim de semana ou não teve ninguém com OS.
+// Fica PENDENTE só quando o diário diz que a OS ainda vai ser aberta, ou
+// quando é dia útil ainda não lançado no diário (pode ganhar OS depois).
+function _ciClassifSemOS(data, parte){
+  if(parte && /a abrir|a confirmar/i.test(parte.observacao||'')) return 'pendente';
+  if(parte) return 'indireta';
+  const dw=new Date(data+'T12:00:00').getDay();
+  if(dw===0||dw===6) return 'indireta';
+  const doDia=(D.diario_equipe||[]).filter(l=>l.data===data);
+  if(doDia.length) return 'indireta';   // dia lançado (folga/sem OS) e sem cartão marcado em OS
+  return 'pendente';
+}
 function _ciPartesIguais(valor,n){
   const cent=Math.round(valor*100), base=Math.floor(cent/n), arr=[];
   for(let i=0;i<n;i++) arr.push((i<n-1?base:cent-base*(n-1))/100);
@@ -5844,7 +5858,7 @@ async function salvarItemCartao(){
   if(!data || !descricao || !valor){ alert('Preencha pelo menos data, descrição e valor.'); return; }
   // Sem OS vinculada, classificacao guarda 'indireta' (revisado, não é de
   // cliente específico) ou 'pendente' (ainda não decidiu) — nunca uma OS falsa.
-  const classificacao = osId ? null : (document.getElementById('ci-indireta')?.checked ? 'indireta' : 'pendente');
+  let classificacao = osId ? null : (document.getElementById('ci-indireta')?.checked ? 'indireta' : 'pendente');
   // O mês/ano é o da FATURA selecionada na tela (seletor no topo), não o mês
   // da data de compra — uma fatura pode ter compras de meses diferentes
   // (ex: compras de 29/jun a 29/jul, tudo na fatura de agosto).
@@ -5862,7 +5876,7 @@ async function salvarItemCartao(){
           data, valor:valores[n], categoria,
           descricao: partes.length>1 ? `${descricao} (${n+1}/${partes.length})` + (pt.os_numero?'':` — ${pt.observacao||'sem OS no diário'}`) : descricao + (pt.os_numero?'':` — ${pt.observacao||'sem OS no diário'}`),
           os_id: pt.os_numero||null,
-          classificacao: pt.os_numero?null:'pendente',
+          classificacao: pt.os_numero?null:_ciClassifSemOS(data,pt),
           responsavel: responsavel||pt.quem||null,
           mes, ano, fechado:false
         });
@@ -5872,6 +5886,7 @@ async function salvarItemCartao(){
       await carregarTudo(); render_cartao();
       return;
     }
+    classificacao=_ciClassifSemOS(data,null);
   }
   const ok = await sbInsert('cartao_itens', {
     data, descricao, valor, categoria,
