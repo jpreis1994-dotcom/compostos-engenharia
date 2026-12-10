@@ -3688,7 +3688,7 @@ function calcularRateioIndireto(osId, periodo){
   // vinculada). IMPORTANTE: retiradas do proprietário e aportes pessoais NÃO
   // são custo da empresa — se entrassem aqui, inflariam o rateio e
   // afundariam o resultado de todas as OS.
-  const totalIndireto=D.fluxo
+  const totalIndireto=_fluxoOS()
     .filter(f=>f.tipo==='DESPESA' && !f.os_id && noPeriodo(f.data_movimento)
       && !_ehNaoOperacional(f.categoria||f.tipo_despesa))
     .reduce((a,f)=>a+Number(f.valor||0),0);
@@ -3771,7 +3771,7 @@ function verResultadoOS(osId, periodoRateio){
 
   const equipe=D.funcionarios_os.filter(f=>porId(f.os_id));
   const totEquipe=equipe.reduce((a,f)=>a+Number(f.valor||0),0);
-  const despFx=D.fluxo.filter(f=>f.tipo==='DESPESA'&&porNum(f.os_id)
+  const despFx=_fluxoOS().filter(f=>f.tipo==='DESPESA'&&porNum(f.os_id)
     && !_ehNaoOperacional(f.categoria||f.tipo_despesa));
   const totDespFx=despFx.reduce((a,f)=>a+Number(f.valor||0),0);
   const materiais=D.estoque_mov.filter(m=>m.tipo==='SAIDA'&&porNum(m.os_id));
@@ -4168,7 +4168,7 @@ function imprimirResultadoOS(osId){
 
   const equipe=D.funcionarios_os.filter(f=>porId(f.os_id));
   const totEquipe=equipe.reduce((a,f)=>a+Number(f.valor||0),0);
-  const despFx=D.fluxo.filter(f=>f.tipo==='DESPESA'&&porNum(f.os_id));
+  const despFx=_fluxoOS().filter(f=>f.tipo==='DESPESA'&&porNum(f.os_id));
   const totDespFx=despFx.reduce((a,f)=>a+Number(f.valor||0),0);
   const materiais=D.estoque_mov.filter(m=>m.tipo==='SAIDA'&&porNum(m.os_id));
   const totMateriais=materiais.reduce((a,m)=>a+Number(m.custo_total||0),0);
@@ -4366,6 +4366,7 @@ function render_fluxo(){
           ? `<span class="badge badge-azul" title="${osVinc?esc(osVinc.cliente_nome):''}">#${r.os_id}</span>`
           : r.classificacao==='indireta' ? badge('INDIRETA')
           : r.classificacao==='pendente' ? badge('PENDENTE')
+          : r.classificacao==='rateio_diario' ? '<span class="badge badge-amarelo" title="Dividido entre as OS pelos dias do Diário de Equipe (competência '+esc(r.competencia||'')+')">RATEIO DIÁRIO</span>'
           : '<span class="text-muted">—</span>';
         return`<tr data-tipo="${esc(r.tipo)}" data-cat="${esc(r.categoria||r.tipo_servico||'')}" data-cli="${esc(_fluxoTextoBusca(r))}" data-os="${r.os_id||''}">
           <td class="text-xs text-muted">#${r.id}</td>
@@ -4982,6 +4983,8 @@ async function salvarEditLancamento(id){
   // pendente de identificação. Com OS vinculada, não faz sentido — apaga
   // qualquer classificação antiga que tenha sobrado.
   dados.classificacao = osId ? null : (document.getElementById('efc-indireta')?.checked ? 'indireta' : 'pendente');
+  // Pagamento consolidado do Diário de Equipe: sem OS e sem marcar indireta, continua rateado pelo diário
+  { const orig=D.fluxo.find(x=>x.id===id); if(orig && orig.classificacao==='rateio_diario' && !osId && dados.classificacao==='pendente') dados.classificacao='rateio_diario'; }
   dados.conta_receber_id = vinculoNovo;
   dados.cnpj = (document.getElementById('efc-cnpj')?.value||'').trim();
   dados.forma_conta = document.getElementById('efc-forma-conta')?.value || 'conta';
@@ -6355,12 +6358,28 @@ function _dePDF(){
 // ── Pagamento ao pessoal com rateio pelo diário (beta) ──
 // Cada pagamento vira várias linhas de DESPESA no fluxo (uma por OS), com a
 // mesma "competencia" (AAAA-MM) e o mesmo "rateio_id" — para estornar junto.
+// Fluxo "por OS": igual a D.fluxo, mas cada pagamento consolidado do Diário
+// de Equipe (classificacao 'rateio_diario') vira partes por OS, pelos dias
+// da competência. Só para cálculos de custo/resultado — telas e conciliação
+// continuam vendo D.fluxo (um lançamento por pagamento).
+function _fluxoOS(){
+  const out=[];
+  (D.fluxo||[]).forEach(f=>{
+    if(!(f.tipo==='DESPESA' && f.classificacao==='rateio_diario' && !f.os_id && f.competencia && f.rateio_id)){ out.push(f); return; }
+    const mid=String(f.rateio_id).split(':')[1]; const [a,m]=String(f.competencia).split('-').map(Number);
+    const d=(typeof _deCalcular==='function')?_deCalcular(m,a)[mid]:null;
+    if(!d||!d.total){ out.push(Object.assign({},f,{classificacao:'indireta'})); return; }
+    _deDividirPorDias(Number(f.valor||0),d.porOS,d.total).forEach(p=>out.push(Object.assign({},f,{
+      valor:p.valor, os_id:p.chave==='SEM OS'?null:parseInt(p.chave), classificacao:p.chave==='SEM OS'?'indireta':null, _rateioDiario:true })));
+  });
+  return out;
+}
 function _dePagamentosDoMes(mes,ano,mid){
   const comp=`${ano}-${String(mes).padStart(2,'0')}`;
   return (D.fluxo||[]).filter(f=>f.tipo==='DESPESA' && f.competencia===comp && f.rateio_id && (mid==null || String(f.rateio_id).split(':')[1]===String(mid)));
 }
 function _deCatFuncionario(m){
-  const cats=categoriasDespesa().filter(c=>_nomeNorm(_partesCat(c).categoria).startsWith('FUNCIONAR'));
+  const cats=categoriasDespesa().filter(c=>_nomeNorm(_partesCat(c).categoria).startsWith('funcionar'));
   const toks=String(m.nome||'').split(/\s+/).map(t=>_nomeNorm(t));
   // Prefere o sobrenome/apelido mais específico (ex: "José Wemerson" → Wemerson)
   for(const t of toks.slice().reverse()){ const c=cats.find(c=>_nomeNorm(_partesCat(c).subcategoria||'')===t); if(c) return {cats, sug:c}; }
@@ -6381,7 +6400,7 @@ function _deModalPagamento(mid){
   const {mes,ano}=_deMesAno();
   const {cats, sug}=_deCatFuncionario(m);
   abrirModal(`💸 Lançar pagamento — ${m.nome} (beta)`,`
-    ${alertaBox('info','O valor é dividido entre as OS pelos dias do Diário na <b>competência</b> escolhida e lançado no Fluxo de Caixa como despesa, uma linha por OS. A parte de dias <b>sem OS</b> vai como despesa indireta.')}
+    ${alertaBox('info','<span>Vira <b>um lançamento só</b> no Fluxo de Caixa. Nos resultados das OS ele é dividido pelos dias do Diário na <b>competência</b> escolhida; a parte de dias <b>sem OS</b> conta como despesa indireta. Se o Diário for corrigido depois, a divisão se ajusta sozinha.</span>')}
     <div class="form-grid">
       <div class="form-group"><label>Data do pagamento</label><input type="date" id="pg-d-data" value="${hoje()}"></div>
       <div class="form-group"><label>Competência (mês trabalhado)</label><input type="month" id="pg-d-comp" value="${ano}-${String(mes).padStart(2,'0')}" onchange="_dePrevPagamento(${m.id})"></div>
@@ -6416,21 +6435,18 @@ async function _deLancarPagamento(mid){
   const [a,mm]=comp.split('-').map(Number);
   const d=_deCalcular(mm,a)[mid];
   const partes=(d&&d.total)?_deDividirPorDias(valor,d.porOS,d.total):[{chave:'SEM OS',dias:0,valor}];
-  if(!confirm(`Lançar ${fmtBRL(valor)} de ${m.nome} (competência ${String(mm).padStart(2,'0')}/${a}) em ${partes.length} linha(s) no Fluxo de Caixa?`)) return;
+  if(!confirm(`Lançar ${fmtBRL(valor)} de ${m.nome} (competência ${String(mm).padStart(2,'0')}/${a}) no Fluxo de Caixa? Fica um lançamento só, rateado em ${partes.length} parte(s) pelo Diário.`)) return;
   const rateio_id=`DE:${mid}:${Date.now()}`;
-  let erros=0;
-  for(const p of partes){
-    const semOS=p.chave==='SEM OS';
-    const ok=await sbInsert('fluxo_caixa',{
-      data_movimento:data, cliente:m.nome, tipo:'DESPESA', categoria, valor:p.valor,
-      mes:parseInt(data.slice(5,7)), ano:parseInt(data.slice(0,4)),
-      os_id: semOS?null:parseInt(p.chave), classificacao: semOS?'indireta':null,
-      forma_conta:'conta', competencia:comp, rateio_id,
-      observacao:`${tipo} ${m.nome} — competência ${String(mm).padStart(2,'0')}/${a} — rateio diário (${(Math.round(p.dias*100)/100).toLocaleString('pt-BR')} de ${d?(Math.round(d.total*100)/100).toLocaleString('pt-BR'):0} dias)${obsExtra?' — '+obsExtra:''}`
-    });
-    if(!ok){ erros++; break; }
-  }
-  if(erros) alert('Parou no meio — confira no Fluxo de Caixa o que foi lançado (pode estornar pelo Diário).');
+  // Um lançamento só no Fluxo (bate com o extrato). A divisão por OS é feita
+  // na hora, pelos dias do Diário da competência (_fluxoOS), nos resultados.
+  const ok=await sbInsert('fluxo_caixa',{
+    data_movimento:data, cliente:m.nome, tipo:'DESPESA', categoria, valor,
+    mes:parseInt(data.slice(5,7)), ano:parseInt(data.slice(0,4)),
+    os_id:null, classificacao:'rateio_diario',
+    forma_conta:'conta', competencia:comp, rateio_id,
+    observacao:`${tipo} ${m.nome} — competência ${String(mm).padStart(2,'0')}/${a} — rateado pelo Diário de Equipe${obsExtra?' — '+obsExtra:''}`
+  });
+  if(!ok) alert('Não foi possível lançar. Confira no Fluxo de Caixa.');
   fecharModal(); await carregarTudo(); render_equipe();
 }
 async function _deEstornarPagamento(rid){
@@ -6445,8 +6461,8 @@ function _deRenderPagamentos(){
   const linhas=_dePagamentosDoMes(mes,ano,null);
   const grupos={}; linhas.forEach(f=>{ (grupos[f.rateio_id]=grupos[f.rateio_id]||[]).push(f); });
   const lst=Object.entries(grupos).sort((a,b)=>(a[1][0].data_movimento||'').localeCompare(b[1][0].data_movimento||''));
-  el.innerHTML=lst.length?`<div class="table-wrap"><table><thead><tr><th>Data</th><th>Funcionário</th><th>Categoria</th><th class="td-num">Linhas</th><th class="td-num">Valor</th><th></th></tr></thead><tbody>
-    ${lst.map(([rid,fs])=>`<tr><td>${fmtData(fs[0].data_movimento)}</td><td>${esc(fs[0].cliente||'')}</td><td class="text-xs">${esc(fs[0].categoria||'')}${fs[0].subcategoria?' › '+esc(fs[0].subcategoria):''}</td><td class="td-num">${fs.length}</td><td class="td-num">${fmtBRL(fs.reduce((s,f)=>s+Number(f.valor||0),0))}</td>
+  el.innerHTML=lst.length?`<div class="table-wrap"><table><thead><tr><th>Data</th><th>Funcionário</th><th>Categoria</th><th>Lançamento</th><th class="td-num">Valor</th><th></th></tr></thead><tbody>
+    ${lst.map(([rid,fs])=>`<tr><td>${fmtData(fs[0].data_movimento)}</td><td>${esc(fs[0].cliente||'')}</td><td class="text-xs">${esc(fs[0].categoria||'')}${fs[0].subcategoria?' › '+esc(fs[0].subcategoria):''}</td><td class="text-xs">${fs.length===1&&fs[0].classificacao==='rateio_diario'?'1 linha (rateio pelo diário)':fs.length+' linhas por OS'}</td><td class="td-num">${fmtBRL(fs.reduce((s,f)=>s+Number(f.valor||0),0))}</td>
       <td><button class="btn btn-sm btn-outline" onclick="_deEstornarPagamento('${esc(rid)}')">↩ Estornar</button></td></tr>`).join('')}
     </tbody></table></div>`:'<p class="text-muted text-sm">Nenhum pagamento lançado com esta competência ainda.</p>';
 }
@@ -9864,7 +9880,7 @@ function relRentabilidade(){
   const custoEquipe={};
   D.funcionarios_os.forEach(f=>{custoEquipe[f.os_id]=(custoEquipe[f.os_id]||0)+Number(f.valor||0);});
   const despFluxo={};
-  D.fluxo.filter(f=>f.tipo==='DESPESA'&&f.os_id).forEach(f=>{despFluxo[f.os_id]=(despFluxo[f.os_id]||0)+Number(f.valor||0);});
+  _fluxoOS().filter(f=>f.tipo==='DESPESA'&&f.os_id).forEach(f=>{despFluxo[f.os_id]=(despFluxo[f.os_id]||0)+Number(f.valor||0);});
   const rows=D.os.map(o=>{
     const receita=Number(o.valor_total||0), eq=custoEquipe[o.id]||0, dp=despFluxo[o.numero_os]||0;
     const custo=eq+dp, margem=receita-custo;
@@ -9872,7 +9888,7 @@ function relRentabilidade(){
   }).filter(r=>r.receita>0||r.eq>0||r.dp>0).sort((a,b)=>a.pct-b.pct);
   const tot=rows.reduce((a,r)=>({receita:a.receita+r.receita,custo:a.custo+r.eq+r.dp,margem:a.margem+r.margem}),{receita:0,custo:0,margem:0});
   const recAvulso = D.fluxo.filter(f=>f.tipo==='RECEITA'&&!f.os_id).reduce((a,f)=>a+Number(f.valor||0),0);
-  const despAvulso = D.fluxo.filter(f=>f.tipo==='DESPESA'&&!f.os_id).reduce((a,f)=>a+Number(f.valor||0),0);
+  const despAvulso = _fluxoOS().filter(f=>f.tipo==='DESPESA'&&!f.os_id).reduce((a,f)=>a+Number(f.valor||0),0);
   const resultadoGeral = tot.margem + recAvulso - despAvulso;
   return `<div class="card">
     <div class="card-title">📊 Margem por OS (receita − custos)</div>
