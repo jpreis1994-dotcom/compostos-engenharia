@@ -5638,7 +5638,7 @@ function _faturaModal(){
     : alertaBox('warning',`<span>As compras lidas somam <b>${fmtBRL(soma)}</b>, mas a fatura diz <b>${fmtBRL(r.totalCompras)}</b>. Confira antes de importar.</span>`));
   const dica=it=>{ const ps=it.diario||[]; if(!ps.length) return '<span class="text-muted">—</span>';
     return ps.map(p=>p.os_numero?'#'+p.os_numero:'s/OS').join(' + ')+(ps.length>1?' <span class="badge badge-amarelo">÷'+ps.length+'</span>':''); };
-  abrirModal(`📄 Importar fatura ${r.banco?'— '+r.banco:''} ${r.mes?MESES[r.mes]+'/'+r.ano:''}`,`
+  abrirModal(`📄 Importar fatura ${r.banco?'— '+r.banco:''} ${r.mes?MESES[r.mes]+'/'+r.ano:''} (beta)`,`
     ${confere}
     <p class="text-xs text-muted" style="margin:6px 0 10px">Os itens entram na fatura de <b>${r.mes?MESES[r.mes]+'/'+r.ano:'?'}</b> (vencimento ${r.vencimento?fmtData(r.vencimento):'?'}). A OS vem do Diário de Equipe (quem estava com o cartão no dia); dia com várias OS divide em partes iguais. Sem dia no Diário, fica pendente. Itens já lançados e pagamentos da fatura vêm desmarcados.</p>
     <div style="margin-bottom:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm btn-outline" onclick="_fatMarcarTodos(true)">Marcar todos</button><button class="btn btn-sm btn-outline" onclick="_fatMarcarTodos(false)">Desmarcar todos</button></div>
@@ -5707,7 +5707,7 @@ function render_cartao(){
     <div class="card-title">💳 Fatura do Cartão de Crédito</div>
     <p class="text-sm text-muted" style="margin:-4px 0 12px">Lance aqui cada compra ao longo do mês, já com categoria e OS (quando for o caso). Quando a fatura chegar, feche o mês: o sistema cria um lançamento de despesa separado pra cada item no Fluxo de Caixa — nada vira um "cartão" genérico.</p>
     <div class="filters" style="align-items:flex-end">${seletorMesAno([], 'aplicarFiltroCartao()')}
-      <label class="btn btn-outline" style="margin-left:auto;cursor:pointer">📄 Importar fatura (PDF)<input type="file" id="fat-file" accept="application/pdf,.pdf" style="display:none" onchange="importarFaturaPDF(this.files[0])"></label></div>
+      <label class="btn btn-outline" style="margin-left:auto;cursor:pointer">📄 Importar fatura (PDF) <span class="badge badge-amarelo" style="font-size:9px;padding:1px 6px;margin-left:4px">BETA</span><input type="file" id="fat-file" accept="application/pdf,.pdf" style="display:none" onchange="importarFaturaPDF(this.files[0])"></label></div>
   </div>
 
   <div class="card" style="margin-bottom:16px">
