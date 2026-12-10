@@ -5564,6 +5564,123 @@ function _mesAnoCartaoAtual(){
   return { mes: FILTRO.mes ? parseInt(FILTRO.mes) : (new Date().getMonth()+1), ano: FILTRO.ano ? parseInt(FILTRO.ano) : new Date().getFullYear() };
 }
 
+// ══════════════════════════════════════════════════════════════
+// IMPORTAR FATURA DO CARTÃO (PDF) — Nubank
+// Lê as compras da fatura, sugere categoria (pelo histórico de compras
+// iguais, senão por palavras) e OS (pelo Diário de Equipe), e grava só
+// o que for confirmado. Mês/ano da fatura vêm do próprio PDF.
+// ══════════════════════════════════════════════════════════════
+const _FAT_MESES={JAN:1,FEV:2,MAR:3,ABR:4,MAI:5,JUN:6,JUL:7,AGO:8,SET:9,OUT:10,NOV:11,DEZ:12};
+function _faturaParse(linhas){
+  const r={banco:'', mes:null, ano:null, vencimento:null, totalCompras:null, itens:[]};
+  const txt=linhas.join('\n');
+  if(/Nu Pagamentos|Nubank/i.test(txt)) r.banco='Nubank';
+  let m=txt.match(/FATURA\s+(\d{1,2})\s+([A-ZÇ]{3})\s+(\d{4})/i);
+  if(m){ r.mes=_FAT_MESES[m[2].toUpperCase()]; r.ano=parseInt(m[3]); r.vencimento=`${m[3]}-${String(r.mes).padStart(2,'0')}-${m[1].padStart(2,'0')}`; }
+  m=txt.match(/Total de compras de todos os cart[õo]es[^R]*R\$\s*([\d.]+,\d{2})/i);
+  if(m) r.totalCompras=_brNum(m[1]);
+  let cartao='';
+  linhas.forEach(l=>{
+    const s=l.replace(/\s+/g,' ').trim();
+    // DD MMM [•••• 1234] Descrição [−]R$ 1.234,56
+    const t=s.match(/^(\d{2}) ([A-ZÇ]{3}) (?:[•·.*]+ ?(\d{4}) )?(.+?) ([−\-–]?)\s?R\$ ?([\d.]+,\d{2})$/i);
+    if(!t || !_FAT_MESES[t[2].toUpperCase()]) return;
+    const mm=_FAT_MESES[t[2].toUpperCase()];
+    const ano = (r.mes && mm>r.mes) ? (r.ano-1) : r.ano;
+    const neg=!!t[5];
+    if(t[3]) cartao=t[3];
+    let desc=t[4].trim(), parcela=null;
+    const pm=desc.match(/\s*-\s*Parcela (\d+)\/(\d+)$/i); if(pm){ parcela=pm[1]+'/'+pm[2]; }
+    r.itens.push({data:`${ano}-${String(mm).padStart(2,'0')}-${t[1]}`, descricao:desc, valor:_brNum(t[6])*(neg?-1:1), cartao:t[3]||cartao, parcela,
+      pagamento:/^Pagamento em/i.test(desc)});
+  });
+  return r;
+}
+// Categoria sugerida: 1) a mesma descrição já lançada antes; 2) palavras-chave
+function _faturaSugereCategoria(desc){
+  const n=_nomeNorm(desc);
+  const ant=(D.cartao_itens||[]).filter(i=>_nomeNorm(i.descricao).replace(/\s*\(\d+\/\d+\).*$/,'')===n && i.categoria).sort((a,b)=>(b.id||0)-(a.id||0))[0];
+  if(ant) return _rotuloCat(ant.categoria, ant.subcategoria);
+  const regras=[
+    [/(posto|combust|petro|ipiranga|\bshell\b)/, 'VEÍCULOS','Combustível'],
+    [/(hotel|pousada|hostel)/, 'DESLOCAMENTO','Hospedagem'],
+    [/(padaria|panific|\brest\b|restaurant|lanchonete|churrascaria|pizza|ifood|acai|delicias|\bbobs\b|snack|sabor|caldo|\bcafe|\bbar\b|confeitaria|marmit|grill|beef|mercado|market|\bpaes\b)/, 'DESLOCAMENTO','Alimentação'],
+    [/(materia|parafuso|ferro|constr|hidrotec|pneumat|eletric|ferragen|tinta|madeira)/, 'ESTOQUE','Material e insumos de obra'],
+    [/(borracharia|\bpneu|oficina|auto ?pecas|mecanica|lava ?jato)/, 'VEÍCULOS',null],
+  ];
+  for(const [re,cat,sub] of regras){ if(re.test(n)){ const rot=_rotuloCat(cat,sub); if(categoriasDespesa().some(c=>_nomeNorm(c)===_nomeNorm(rot))) return rot; if(categoriasDespesa().some(c=>_nomeNorm(c)===_nomeNorm(cat))) return cat; } }
+  const outro=_rotuloCat('OUTRAS DESPESAS','A identificar');
+  return categoriasDespesa().some(c=>_nomeNorm(c)===_nomeNorm(outro)) ? outro : (categoriasDespesa()[0]||'');
+}
+function _faturaJaLancada(it){
+  return (D.cartao_itens||[]).some(i=>i.data===it.data && Math.abs(Number(i.valor)-it.valor)<0.005 && _nomeNorm(i.descricao).startsWith(_nomeNorm(it.descricao).slice(0,12)))
+    || (D.cartao_itens||[]).filter(i=>i.data===it.data && _nomeNorm(i.descricao).startsWith(_nomeNorm(it.descricao).slice(0,12)) && /\(\d+\/\d+\)/.test(i.descricao||'')).reduce((s,i)=>s+Number(i.valor||0),0)>=it.valor-0.01 && (D.cartao_itens||[]).some(i=>i.data===it.data && _nomeNorm(i.descricao).startsWith(_nomeNorm(it.descricao).slice(0,12)) && /\(\d+\/\d+\)/.test(i.descricao||''));
+}
+let _FAT=null;
+async function importarFaturaPDF(arquivo){
+  if(!arquivo) return;
+  try{
+    const pdfjs=await _carregarPdfJs();
+    const linhas=await _extratoLinhasPDF(pdfjs, new Uint8Array(await arquivo.arrayBuffer()));
+    const r=_faturaParse(linhas);
+    if(!r.itens.length){ alert('Não encontrei compras neste PDF. Por enquanto o leitor conhece a fatura do Nubank.'); return; }
+    r.itens.forEach(it=>{ it.categoria=_faturaSugereCategoria(it.descricao); it.dup=_faturaJaLancada(it); it.marcado=!it.pagamento && it.valor>0 && !it.dup; it.diario=_deOSDoCartao(it.data); });
+    _FAT=r; _faturaModal();
+  }catch(e){ console.error(e); alert('Não consegui ler o PDF: '+(e.message||e)); }
+  finally{ const inp=document.getElementById('fat-file'); if(inp) inp.value=''; }
+}
+function _faturaModal(){
+  const r=_FAT; if(!r) return;
+  const cats=categoriasDespesa();
+  const soma=r.itens.filter(i=>!i.pagamento && i.valor>0).reduce((s,i)=>s+i.valor,0);
+  const confere = r.totalCompras==null ? '' : (Math.abs(soma-r.totalCompras)<0.01
+    ? alertaBox('success',`<span>Li <b>${r.itens.filter(i=>!i.pagamento&&i.valor>0).length}</b> compras somando <b>${fmtBRL(soma)}</b> — bate com o total de compras da fatura.</span>`)
+    : alertaBox('warning',`<span>As compras lidas somam <b>${fmtBRL(soma)}</b>, mas a fatura diz <b>${fmtBRL(r.totalCompras)}</b>. Confira antes de importar.</span>`));
+  const dica=it=>{ const ps=it.diario||[]; if(!ps.length) return '<span class="text-muted">—</span>';
+    return ps.map(p=>p.os_numero?'#'+p.os_numero:'s/OS').join(' + ')+(ps.length>1?' <span class="badge badge-amarelo">÷'+ps.length+'</span>':''); };
+  abrirModal(`📄 Importar fatura ${r.banco?'— '+r.banco:''} ${r.mes?MESES[r.mes]+'/'+r.ano:''}`,`
+    ${confere}
+    <p class="text-xs text-muted" style="margin:6px 0 10px">Os itens entram na fatura de <b>${r.mes?MESES[r.mes]+'/'+r.ano:'?'}</b> (vencimento ${r.vencimento?fmtData(r.vencimento):'?'}). A OS vem do Diário de Equipe (quem estava com o cartão no dia); dia com várias OS divide em partes iguais. Sem dia no Diário, fica pendente. Itens já lançados e pagamentos da fatura vêm desmarcados.</p>
+    <div style="margin-bottom:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm btn-outline" onclick="_fatMarcarTodos(true)">Marcar todos</button><button class="btn btn-sm btn-outline" onclick="_fatMarcarTodos(false)">Desmarcar todos</button></div>
+    <div class="table-wrap" style="max-height:55vh;overflow:auto"><table style="font-size:12px"><thead><tr><th></th><th>Data</th><th>Descrição</th><th class="td-num">Valor</th><th>Categoria</th><th>OS (diário)</th></tr></thead><tbody>
+    ${r.itens.map((it,i)=>`<tr style="${it.pagamento||it.valor<0?'opacity:.55':''}">
+      <td><input type="checkbox" ${it.marcado?'checked':''} onchange="_FAT.itens[${i}].marcado=this.checked;_fatTotal()"></td>
+      <td style="white-space:nowrap">${fmtData(it.data)}</td>
+      <td>${esc(it.descricao)}${it.dup?' <span class="badge badge-cinza">já lançado</span>':''}${it.pagamento?' <span class="badge badge-cinza">pagamento</span>':''}</td>
+      <td class="td-num" style="white-space:nowrap">${fmtBRL(it.valor)}</td>
+      <td><select style="font-size:12px;max-width:230px" onchange="_FAT.itens[${i}].categoria=this.value">${cats.map(c=>`<option ${_nomeNorm(c)===_nomeNorm(it.categoria)?'selected':''}>${esc(c)}</option>`).join('')}</select></td>
+      <td style="white-space:nowrap">${dica(it)}</td></tr>`).join('')}
+    </tbody></table></div>
+    <div id="fat-total" style="text-align:right;margin-top:8px;font-weight:600"></div>`,
+  `<button class="btn btn-outline" onclick="fecharModal();_FAT=null">Cancelar</button><button class="btn btn-primary" id="fat-btn" onclick="_fatImportar()">Importar selecionados</button>`);
+  _fatTotal();
+}
+function _fatMarcarTodos(v){ _FAT.itens.forEach(it=>{ if(!it.pagamento && it.valor>0) it.marcado=v; }); _faturaModal(); }
+function _fatTotal(){ const el=document.getElementById('fat-total'); if(!el||!_FAT) return; const s=_FAT.itens.filter(i=>i.marcado); el.textContent=`${s.length} selecionado(s) · ${fmtBRL(s.reduce((a,i)=>a+i.valor,0))}`; }
+async function _fatImportar(){
+  const r=_FAT; if(!r) return;
+  const sel=r.itens.filter(i=>i.marcado);
+  if(!sel.length){ alert('Nada selecionado.'); return; }
+  if(!r.mes||!r.ano){ alert('Não identifiquei o mês da fatura no PDF.'); return; }
+  if(!confirm(`Importar ${sel.length} compra(s), ${fmtBRL(sel.reduce((a,i)=>a+i.valor,0))}, na fatura de ${MESES[r.mes]}/${r.ano}?`)) return;
+  const btn=document.getElementById('fat-btn'); if(btn){ btn.disabled=true; btn.textContent='Importando...'; }
+  let ok=0, erros=0;
+  for(const it of sel){
+    const partes=it.diario||[];
+    const desc=it.descricao+(it.parcela&&!/parcela/i.test(it.descricao)?` (parcela ${it.parcela})`:'');
+    const base={data:it.data, categoria:it.categoria, mes:r.mes, ano:r.ano, fechado:false};
+    const linhas = partes.length ? _ciPartesIguais(it.valor, partes.length).map((v,n)=>({
+        ...base, valor:v, os_id:partes[n].os_numero||null, classificacao:partes[n].os_numero?null:'pendente',
+        responsavel:partes[n].quem||null,
+        descricao: (partes.length>1?`${desc} (${n+1}/${partes.length})`:desc) + (partes[n].os_numero?'':` — ${partes[n].observacao||'sem OS no diário'}`) }))
+      : [{...base, valor:it.valor, os_id:null, classificacao:'pendente', responsavel:it.cartao?('Cartão final '+it.cartao):null, descricao:desc}];
+    for(const l of linhas){ if(await sbInsert('cartao_itens',l)) ok++; else erros++; }
+  }
+  fecharModal(); _FAT=null;
+  alert(`${ok} item(ns) lançado(s) na fatura de ${MESES[r.mes]}/${r.ano}`+(erros?` · ${erros} com erro`:'')+'.');
+  await carregarTudo(); render_cartao();
+}
+
 function render_cartao(){
   const c = document.getElementById('content');
   const {mes: mesAtual, ano: anoAtual} = _mesAnoCartaoAtual();
@@ -5589,7 +5706,8 @@ function render_cartao(){
   <div class="card" style="margin-bottom:16px">
     <div class="card-title">💳 Fatura do Cartão de Crédito</div>
     <p class="text-sm text-muted" style="margin:-4px 0 12px">Lance aqui cada compra ao longo do mês, já com categoria e OS (quando for o caso). Quando a fatura chegar, feche o mês: o sistema cria um lançamento de despesa separado pra cada item no Fluxo de Caixa — nada vira um "cartão" genérico.</p>
-    <div class="filters">${seletorMesAno([], 'aplicarFiltroCartao()')}</div>
+    <div class="filters" style="align-items:flex-end">${seletorMesAno([], 'aplicarFiltroCartao()')}
+      <label class="btn btn-outline" style="margin-left:auto;cursor:pointer">📄 Importar fatura (PDF)<input type="file" id="fat-file" accept="application/pdf,.pdf" style="display:none" onchange="importarFaturaPDF(this.files[0])"></label></div>
   </div>
 
   <div class="card" style="margin-bottom:16px">
