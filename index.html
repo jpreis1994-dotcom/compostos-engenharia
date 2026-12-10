@@ -4369,13 +4369,13 @@ function render_fluxo(){
           : r.classificacao==='fatura_cartao' ? '<span class="badge badge-amarelo" style="cursor:pointer" title="Clique para ver as compras, por OS e por categoria" onclick="event.stopPropagation();_verFaturaCartao('+r.id+')">FATURA CARTÃO ▸</span>'
           : r.classificacao==='rateio_diario' ? '<span class="badge badge-amarelo" style="cursor:pointer" title="Clique para ver a divisão por OS (competência '+esc(r.competencia||'')+')" onclick="event.stopPropagation();_verRateioDiario('+r.id+')">RATEIO DIÁRIO ▸</span>'
           : '<span class="text-muted">—</span>';
-        return`<tr data-tipo="${esc(r.tipo)}" data-cat="${esc(r.categoria||r.tipo_servico||'')}" data-cli="${esc(_fluxoTextoBusca(r))}" data-os="${r.os_id||''}">
+        return`<tr data-tipo="${esc(r.tipo)}" data-cat="${esc(r.categoria||r.tipo_servico||'')}" data-cli="${esc(_fluxoTextoBusca(r))}" data-os="${r.os_id||''}" style="${_ehAIdentificar(r)?_ESTILO_A_IDENT:''}">
           <td class="text-xs text-muted">#${r.id}</td>
           <td>${fmtData(r.data_movimento)}</td>
           <td>${osLabel}</td>
           <td>${_fluxoClienteForn(r)}</td>
           <td>${badge(r.tipo)}</td>
-          <td><span class="text-xs">${esc(r.categoria||r.tipo_servico||r.tipo_despesa||'—')}</span></td>
+          <td><span class="text-xs">${_celCat(r.categoria||r.tipo_servico||r.tipo_despesa||'—',r)}</span></td>
           <td class="td-num" style="color:${r.tipo==='RECEITA'?'#1A8F5A':'#D64045'};font-weight:700">${fmtBRL(r.valor)}</td>
           <td style="white-space:nowrap">
             <button class="btn btn-sm btn-outline btn-icon" onclick="editarLancamento(${r.id})" title="Editar">${icon('edit',16)}</button>
@@ -5646,12 +5646,12 @@ function _faturaModal(){
     <p class="text-xs text-muted" style="margin:6px 0 10px">Os itens entram na fatura de <b>${r.mes?MESES[r.mes]+'/'+r.ano:'?'}</b> (vencimento ${r.vencimento?fmtData(r.vencimento):'?'}). A OS vem do Diário de Equipe (quem estava com o cartão no dia); dia com várias OS divide em partes iguais. Dia sem OS (sem OS, folga, fim de semana) entra como indireta; fica pendente só o dia útil ainda não lançado no Diário e o posto com OS a abrir. Itens já lançados e pagamentos da fatura vêm desmarcados.</p>
     <div style="margin-bottom:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm btn-outline" onclick="_fatMarcarTodos(true)">Marcar todos</button><button class="btn btn-sm btn-outline" onclick="_fatMarcarTodos(false)">Desmarcar todos</button></div>
     <div class="table-wrap" style="max-height:55vh;overflow:auto"><table style="font-size:12px"><thead><tr><th></th><th>Data</th><th>Descrição</th><th class="td-num">Valor</th><th>Categoria</th><th>OS (diário)</th></tr></thead><tbody>
-    ${r.itens.map((it,i)=>`<tr style="${it.pagamento||it.valor<0?'opacity:.55':''}">
+    ${r.itens.map((it,i)=>`<tr id="fat-row-${i}" style="${it.pagamento||it.valor<0?'opacity:.55':(_ehAIdentificar(it.categoria)?_ESTILO_A_IDENT:'')}">
       <td><input type="checkbox" ${it.marcado?'checked':''} onchange="_FAT.itens[${i}].marcado=this.checked;_fatTotal()"></td>
       <td style="white-space:nowrap">${fmtData(it.data)}</td>
       <td>${esc(it.descricao)}${it.dup?' <span class="badge badge-cinza">já lançado</span>':''}${it.pagamento?' <span class="badge badge-cinza">pagamento</span>':''}</td>
       <td class="td-num" style="white-space:nowrap">${fmtBRL(it.valor)}</td>
-      <td><select style="font-size:12px;max-width:230px" onchange="_FAT.itens[${i}].categoria=this.value">${cats.map(c=>`<option ${_nomeNorm(c)===_nomeNorm(it.categoria)?'selected':''}>${esc(c)}</option>`).join('')}</select></td>
+      <td><select style="font-size:12px;max-width:230px" onchange="_FAT.itens[${i}].categoria=this.value;document.getElementById('fat-row-${i}').style.cssText=_ehAIdentificar(this.value)?_ESTILO_A_IDENT:''">${cats.map(c=>`<option ${_nomeNorm(c)===_nomeNorm(it.categoria)?'selected':''}>${esc(c)}</option>`).join('')}</select></td>
       <td style="white-space:nowrap">${dica(it)}</td></tr>`).join('')}
     </tbody></table></div>
     <div id="fat-total" style="text-align:right;margin-top:8px;font-weight:600"></div>`,
@@ -5684,6 +5684,10 @@ async function _fatImportar(){
   await carregarTudo(); render_cartao();
 }
 
+// Categoria "A identificar" precisa saltar aos olhos (pedido dez/2026)
+function _ehAIdentificar(x){ const t=_nomeNorm(typeof x==='string'?x:((x&&x.categoria)||'')+' '+((x&&x.subcategoria)||'')); return t.includes('a identificar'); }
+const _ESTILO_A_IDENT='background:#FFF3CD;box-shadow:inset 4px 0 0 #E0A800';
+function _celCat(rotulo, obj){ return _ehAIdentificar(obj||rotulo) ? `<span class="badge badge-amarelo" style="font-weight:700">⚠ A IDENTIFICAR</span> <span class="text-xs text-muted">${esc(_partesCat(rotulo).categoria||'')}</span>` : esc(rotulo||'—'); }
 function render_cartao(){
   const c = document.getElementById('content');
   const {mes: mesAtual, ano: anoAtual} = _mesAnoCartaoAtual();
@@ -5713,6 +5717,7 @@ function render_cartao(){
       <label class="btn btn-outline" style="margin-left:auto;cursor:pointer">📄 Importar fatura (PDF) <span class="badge badge-amarelo" style="font-size:9px;padding:1px 6px;margin-left:4px">BETA</span><input type="file" id="fat-file" accept="application/pdf,.pdf" style="display:none" onchange="importarFaturaPDF(this.files[0])"></label></div>
   </div>
 
+  ${(()=>{ const ai=[...itensAbertos,...itensFechados].filter(_ehAIdentificar); return ai.length?`<div class="alert-box alert-warning" style="margin-bottom:16px"><span>⚠ <b>${ai.length}</b> compra(s) desta fatura com categoria <b>A identificar</b>, somando <b>${fmtBRL(ai.reduce((a,i)=>a+Number(i.valor||0),0))}</b> — destacadas em amarelo abaixo.</span></div>`:''; })()}
   <div class="card" style="margin-bottom:16px">
     <div class="card-title">➕ Novo Item</div>
     <div class="form-grid">
@@ -5744,10 +5749,10 @@ function render_cartao(){
     <div class="table-wrap"><table>
       <thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>OS</th><th>Responsável</th><th class="td-num">Valor</th><th></th></tr></thead>
       <tbody>
-        ${itensAbertos.length?itensAbertos.map(i=>`<tr>
+        ${itensAbertos.length?itensAbertos.map(i=>`<tr style="${_ehAIdentificar(i)?_ESTILO_A_IDENT:''}">
           <td class="text-xs">${fmtData(i.data)}</td>
           <td class="text-xs">${esc(i.descricao)}</td>
-          <td class="text-xs">${esc(i.categoria||'—')}</td>
+          <td class="text-xs">${_celCat(i.categoria,i)}</td>
           <td class="text-xs">${rotuloOS(i)}</td>
           <td class="text-xs">${esc(i.responsavel||'—')}</td>
           <td class="td-num vermelho" style="font-weight:700">${fmtBRL(i.valor)}</td>
@@ -5775,7 +5780,7 @@ function render_cartao(){
     <div class="card-title">🔒 Itens já fechados <span class="text-xs text-muted" style="font-weight:400">(lançados no Fluxo de Caixa)</span></div>
     <div class="table-wrap"><table>
       <thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>OS</th><th>Responsável</th><th class="td-num">Valor</th></tr></thead>
-      <tbody>${itensFechados.map(i=>`<tr><td class="text-xs">${fmtData(i.data)}</td><td class="text-xs">${esc(i.descricao)}</td><td class="text-xs">${esc(i.categoria||'—')}</td><td class="text-xs">${rotuloOS(i)}</td><td class="text-xs">${esc(i.responsavel||'—')}</td><td class="td-num text-xs">${fmtBRL(i.valor)}</td></tr>`).join('')}</tbody>
+      <tbody>${itensFechados.map(i=>`<tr style="${_ehAIdentificar(i)?_ESTILO_A_IDENT:''}"><td class="text-xs">${fmtData(i.data)}</td><td class="text-xs">${esc(i.descricao)}</td><td class="text-xs">${_celCat(i.categoria,i)}</td><td class="text-xs">${rotuloOS(i)}</td><td class="text-xs">${esc(i.responsavel||'—')}</td><td class="td-num text-xs">${fmtBRL(i.valor)}</td></tr>`).join('')}</tbody>
       <tfoot><tr class="total-row"><td colspan="5"><b>TOTAL FECHADO</b></td><td class="td-num" style="font-weight:700">${fmtBRL(totalFechado)}</td></tr></tfoot>
     </table></div>
   </div>`:''}
@@ -6545,7 +6550,7 @@ function _verFaturaCartao(id){
     </div>
     <div style="font-weight:600;font-size:13px;margin-bottom:4px">Compras</div>
     <div class="table-wrap" style="max-height:40vh;overflow:auto"><table style="font-size:12px"><thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>OS</th><th class="td-num">Valor</th></tr></thead><tbody>
-      ${itens.map(i=>`<tr><td style="white-space:nowrap">${fmtData(i.data)}</td><td>${esc(i.descricao||'')}</td><td class="text-xs">${esc(_rotuloCat(i.categoria,i.subcategoria)||'')}</td><td>${i.os_id?'#'+i.os_id:(i.classificacao==='indireta'?'<span class="text-xs">indireta</span>':'<span class="badge badge-amarelo">pendente</span>')}</td><td class="td-num">${fmtBRL(i.valor)}</td></tr>`).join('')}
+      ${itens.map(i=>`<tr style="${_ehAIdentificar(i)?_ESTILO_A_IDENT:''}"><td style="white-space:nowrap">${fmtData(i.data)}</td><td>${esc(i.descricao||'')}</td><td class="text-xs">${_celCat(_rotuloCat(i.categoria,i.subcategoria)||'',i)}</td><td>${i.os_id?'#'+i.os_id:(i.classificacao==='indireta'?'<span class="text-xs">indireta</span>':'<span class="badge badge-amarelo">pendente</span>')}</td><td class="td-num">${fmtBRL(i.valor)}</td></tr>`).join('')}
     </tbody></table></div>
     <p class="text-xs text-muted" style="margin-top:8px">No Fluxo de Caixa fica um lançamento só (o pagamento da fatura). Nos resultados e relatórios ele conta compra por compra, com a categoria e a OS de cada uma — corrigir uma compra na tela do Cartão já reflete aqui.</p>`,
   `<button class="btn btn-outline" onclick="fecharModal();nav('cartao')">Abrir o Cartão</button><button class="btn btn-primary" onclick="fecharModal()">Fechar</button>`,true);
