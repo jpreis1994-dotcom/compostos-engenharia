@@ -4366,7 +4366,7 @@ function render_fluxo(){
           ? `<span class="badge badge-azul" title="${osVinc?esc(osVinc.cliente_nome):''}">#${r.os_id}</span>`
           : r.classificacao==='indireta' ? badge('INDIRETA')
           : r.classificacao==='pendente' ? badge('PENDENTE')
-          : r.classificacao==='rateio_diario' ? '<span class="badge badge-amarelo" title="Dividido entre as OS pelos dias do Diário de Equipe (competência '+esc(r.competencia||'')+')">RATEIO DIÁRIO</span>'
+          : r.classificacao==='rateio_diario' ? '<span class="badge badge-amarelo" style="cursor:pointer" title="Clique para ver a divisão por OS (competência '+esc(r.competencia||'')+')" onclick="event.stopPropagation();_verRateioDiario('+r.id+')">RATEIO DIÁRIO ▸</span>'
           : '<span class="text-muted">—</span>';
         return`<tr data-tipo="${esc(r.tipo)}" data-cat="${esc(r.categoria||r.tipo_servico||'')}" data-cli="${esc(_fluxoTextoBusca(r))}" data-os="${r.os_id||''}">
           <td class="text-xs text-muted">#${r.id}</td>
@@ -6374,6 +6374,33 @@ function _fluxoOS(){
   });
   return out;
 }
+// Detalhe de um pagamento consolidado: divisão por OS pelos dias do Diário
+function _verRateioDiario(id){
+  const f=(D.fluxo||[]).find(x=>String(x.id)===String(id)); if(!f) return;
+  const mid=String(f.rateio_id||'').split(':')[1]; const [a,m]=String(f.competencia||'').split('-').map(Number);
+  const d=(m&&a)?_deCalcular(m,a)[mid]:null; const nome=_deNomeMembro(mid);
+  const cat=(f.categoria||'')+(f.subcategoria?' › '+f.subcategoria:'');
+  let corpo;
+  if(!d||!d.total){
+    corpo=alertaBox('warning',`<span>Nenhum dia de <b>${esc(nome)}</b> no Diário em ${MESES[m]||'?'}/${a||'?'} — o valor inteiro conta como despesa indireta.</span>`);
+  } else {
+    const partes=_deDividirPorDias(Number(f.valor||0),d.porOS,d.total)
+      .sort((x,y)=>(x.chave==='SEM OS')-(y.chave==='SEM OS')||y.valor-x.valor);
+    const fmtD=v=>(Math.round(v*100)/100).toLocaleString('pt-BR');
+    corpo=`<div class="table-wrap"><table><thead><tr><th>OS</th><th class="td-num">Dias</th><th class="td-num">%</th><th class="td-num">Valor</th></tr></thead><tbody>
+      ${partes.map(p=>`<tr><td>${p.chave==='SEM OS'?'<b>SEM OS</b> <span class="text-muted">(indireta)</span>':esc(_deOSLabel(p.chave))}</td><td class="td-num">${fmtD(p.dias)}</td><td class="td-num">${(p.dias/d.total*100).toFixed(1)}%</td><td class="td-num">${fmtBRL(p.valor)}</td></tr>`).join('')}
+      <tr style="font-weight:700"><td>TOTAL</td><td class="td-num">${fmtD(d.total)}</td><td class="td-num">100%</td><td class="td-num">${fmtBRL(partes.reduce((s,p)=>s+p.valor,0))}</td></tr></tbody></table></div>
+      <p class="text-xs text-muted" style="margin-top:8px">Calculado agora a partir do Diário de Equipe. Se o Diário for corrigido, esta divisão muda junto.</p>`;
+  }
+  abrirModal(`🧮 Rateio — ${esc(f.cliente||nome)}`,`
+    <div style="display:flex;flex-wrap:wrap;gap:18px;margin-bottom:12px;font-size:13px">
+      <div><span class="text-muted">Pago em</span><br><b>${fmtData(f.data_movimento)}</b></div>
+      <div><span class="text-muted">Competência</span><br><b>${String(m).padStart(2,'0')}/${a}</b></div>
+      <div><span class="text-muted">Valor</span><br><b>${fmtBRL(f.valor)}</b></div>
+      <div><span class="text-muted">Categoria</span><br><b>${esc(cat)}</b></div>
+    </div>${corpo}`,
+  `<button class="btn btn-outline" onclick="fecharModal();_DE.mes=${m||'null'};_DE.ano=${a||'null'};nav('equipe')">Abrir o Diário</button><button class="btn btn-primary" onclick="fecharModal()">Fechar</button>`);
+}
 function _dePagamentosDoMes(mes,ano,mid){
   const comp=`${ano}-${String(mes).padStart(2,'0')}`;
   return (D.fluxo||[]).filter(f=>f.tipo==='DESPESA' && f.competencia===comp && f.rateio_id && (mid==null || String(f.rateio_id).split(':')[1]===String(mid)));
@@ -6463,7 +6490,7 @@ function _deRenderPagamentos(){
   const lst=Object.entries(grupos).sort((a,b)=>(a[1][0].data_movimento||'').localeCompare(b[1][0].data_movimento||''));
   el.innerHTML=lst.length?`<div class="table-wrap"><table><thead><tr><th>Data</th><th>Funcionário</th><th>Categoria</th><th>Lançamento</th><th class="td-num">Valor</th><th></th></tr></thead><tbody>
     ${lst.map(([rid,fs])=>`<tr><td>${fmtData(fs[0].data_movimento)}</td><td>${esc(fs[0].cliente||'')}</td><td class="text-xs">${esc(fs[0].categoria||'')}${fs[0].subcategoria?' › '+esc(fs[0].subcategoria):''}</td><td class="text-xs">${fs.length===1&&fs[0].classificacao==='rateio_diario'?'1 linha (rateio pelo diário)':fs.length+' linhas por OS'}</td><td class="td-num">${fmtBRL(fs.reduce((s,f)=>s+Number(f.valor||0),0))}</td>
-      <td><button class="btn btn-sm btn-outline" onclick="_deEstornarPagamento('${esc(rid)}')">↩ Estornar</button></td></tr>`).join('')}
+      <td style="white-space:nowrap">${fs.length===1&&fs[0].classificacao==='rateio_diario'?`<button class="btn btn-sm btn-outline" onclick="_verRateioDiario(${fs[0].id})">🧮 Ver rateio</button> `:''}<button class="btn btn-sm btn-outline" onclick="_deEstornarPagamento('${esc(rid)}')">↩ Estornar</button></td></tr>`).join('')}
     </tbody></table></div>`:'<p class="text-muted text-sm">Nenhum pagamento lançado com esta competência ainda.</p>';
 }
 
