@@ -1431,7 +1431,7 @@ function labelPeriodo(){
 function atualizarFiltro(){ lerFiltro(); render_dashboard(); }
 
 // ── Helpers dos KPIs modernos (Dashboard) ──
-function _fluxoMes(ano,mes,tipo){const k=`${ano}-${mes}`;return D.fluxo.filter(r=>r.tipo===tipo&&(r.data_movimento||'').slice(0,7)===k&&!_ehNaoOperacional(r.categoria||r.tipo_servico||r.tipo_despesa)).reduce((a,b)=>a+Number(b.valor||0),0);}
+function _fluxoMes(ano,mes,tipo){const k=`${ano}-${mes}`;return _fluxoOS().filter(r=>r.tipo===tipo&&(r.data_movimento||'').slice(0,7)===k&&!_ehNaoOperacional(r.categoria||r.tipo_servico||r.tipo_despesa)).reduce((a,b)=>a+Number(b.valor||0),0);}
 function _mesAnterior(ano,mes){let m=parseInt(mes)-1,y=parseInt(ano);if(m<1){m=12;y--;}return {ano:String(y),mes:String(m).padStart(2,'0')};}
 function _ultimosMeses(ano,mes,n){const arr=[];let y=parseInt(ano),m=parseInt(mes);for(let i=0;i<n;i++){arr.unshift({ano:String(y),mes:String(m).padStart(2,'0')});m--;if(m<1){m=12;y--;}}return arr;}
 function _spark(vals,cor){const w=116,h=32,p=3;const max=Math.max(...vals,0),min=Math.min(...vals,0);if(max===min)return '';const rng=(max-min)||1;const pts=vals.map((v,i)=>{const x=p+i*(w-2*p)/((vals.length-1)||1);const y=h-p-((v-min)/rng)*(h-2*p);return x.toFixed(1)+','+y.toFixed(1);});const poly=pts.join(' ');const id='sg'+Math.random().toString(36).slice(2,7);return `<svg class="kpi-spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${cor}" stop-opacity=".22"/><stop offset="1" stop-color="${cor}" stop-opacity="0"/></linearGradient></defs><polygon points="${p},${h-p} ${poly} ${w-p},${h-p}" fill="url(#${id})"/><polyline points="${poly}" fill="none" stroke="${cor}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;}
@@ -1851,7 +1851,7 @@ function render_dashboard(){
   _chartQueue = [];
   const soOperacional = arr => arr.filter(f=>!_ehNaoOperacional(f.categoria||f.tipo_servico||f.tipo_despesa));
 
-  const fluxoF  = soOperacional(filtrarPorPeriodo(D.fluxo, 'data_movimento'));
+  const fluxoF  = soOperacional(filtrarPorPeriodo(_fluxoOS(), 'data_movimento'));
   const receberF = soOperacional(filtrarPorPeriodo(D.receber, 'vencimento'));
   const pagarF   = soOperacional(filtrarPorPeriodo(D.pagar,   'data_vencimento'));
 
@@ -1955,7 +1955,7 @@ function render_dashboard(){
   // Só existe nas visões Financeira/Completa — guarda contra elemento ausente.
   const elMes = document.getElementById('c-chart-mes');
   if(elMes){
-    const fluxoGraf = soOperacional(FILTRO.ano ? D.fluxo.filter(r=>(r.data_movimento||'').startsWith(FILTRO.ano)) : D.fluxo);
+    const fluxoGraf = soOperacional(FILTRO.ano ? _fluxoOS().filter(r=>(r.data_movimento||'').startsWith(FILTRO.ano)) : _fluxoOS());
     const byMes={};
     fluxoGraf.forEach(r=>{const k=r.data_movimento?.slice(5,7)||'00';if(!byMes[k])byMes[k]={r:0,d:0};if(r.tipo==='RECEITA')byMes[k].r+=Number(r.valor);else byMes[k].d+=Number(r.valor);});
     const mks=Object.keys(byMes).sort();
@@ -2004,7 +2004,7 @@ function render_dashboard(){
 // ══════════════════════════════════════════════════════════════
 function gerarFechamentoMensal(){
   const soOperacional = arr => arr.filter(f=>!_ehNaoOperacional(f.categoria||f.tipo_servico||f.tipo_despesa));
-  const fluxoF   = soOperacional(filtrarPorPeriodo(D.fluxo, 'data_movimento'));
+  const fluxoF   = soOperacional(filtrarPorPeriodo(_fluxoOS(), 'data_movimento'));
   const receberF = soOperacional(filtrarPorPeriodo(D.receber, 'vencimento'));
   const pagarF   = soOperacional(filtrarPorPeriodo(D.pagar,   'data_vencimento'));
   const recTotal = fluxoF.filter(x=>x.tipo==='RECEITA').reduce((a,b)=>a+Number(b.valor),0);
@@ -2050,7 +2050,7 @@ function gerarFechamentoMensal(){
     </div>`;
 
     // Receita vs Despesa por Mês — barras pareadas por mês
-    const fluxoGraf = soOperacional(FILTRO.ano ? D.fluxo.filter(r=>(r.data_movimento||'').startsWith(FILTRO.ano)) : D.fluxo);
+    const fluxoGraf = soOperacional(FILTRO.ano ? _fluxoOS().filter(r=>(r.data_movimento||'').startsWith(FILTRO.ano)) : _fluxoOS());
     const byMes={};
     fluxoGraf.forEach(r=>{const k=r.data_movimento?.slice(5,7)||'00';if(!byMes[k])byMes[k]={r:0,d:0};if(r.tipo==='RECEITA')byMes[k].r+=Number(r.valor);else byMes[k].d+=Number(r.valor);});
     const mks=Object.keys(byMes).sort();
@@ -4366,6 +4366,7 @@ function render_fluxo(){
           ? `<span class="badge badge-azul" title="${osVinc?esc(osVinc.cliente_nome):''}">#${r.os_id}</span>`
           : r.classificacao==='indireta' ? badge('INDIRETA')
           : r.classificacao==='pendente' ? badge('PENDENTE')
+          : r.classificacao==='fatura_cartao' ? '<span class="badge badge-amarelo" style="cursor:pointer" title="Clique para ver as compras, por OS e por categoria" onclick="event.stopPropagation();_verFaturaCartao('+r.id+')">FATURA CARTÃO ▸</span>'
           : r.classificacao==='rateio_diario' ? '<span class="badge badge-amarelo" style="cursor:pointer" title="Clique para ver a divisão por OS (competência '+esc(r.competencia||'')+')" onclick="event.stopPropagation();_verRateioDiario('+r.id+')">RATEIO DIÁRIO ▸</span>'
           : '<span class="text-muted">—</span>';
         return`<tr data-tipo="${esc(r.tipo)}" data-cat="${esc(r.categoria||r.tipo_servico||'')}" data-cli="${esc(_fluxoTextoBusca(r))}" data-os="${r.os_id||''}">
@@ -4873,6 +4874,7 @@ async function deletarFluxo(id){
   const f=D.fluxo.find(x=>x.id===id)||{};
   if(!confirm('Excluir este lançamento?'))return;
   if(!await sbDelete('fluxo_caixa','id',id)) return;
+  if(f.classificacao==='fatura_cartao'){ for(const it of _itensDaFatura(f)) await sbUpdate('cartao_itens',{fechado:false},'id',it.id); alert('As compras desta fatura voltaram a ficar em aberto na tela do Cartão.'); }
   if(f.conta_receber_id && confirm('Este lançamento dava baixa numa Conta a Receber. Descontar este valor do que foi recebido nessa conta?')) await _aplicarRecebimento(f.conta_receber_id, -Number(f.valor||0));
   if(f.conta_pagar_id && confirm('Este lançamento quitava uma Conta a Pagar. Voltar essa conta para "EM ABERTO"?')) await sbUpdate('contas_pagar',{status:'EM ABERTO'},'id',f.conta_pagar_id);
   nav('fluxo');
@@ -5975,29 +5977,21 @@ async function fecharFaturaCartao(mes, ano){
   if(!itens.length){ alert('Não há itens em aberto neste mês.'); return; }
   const dataFatura = document.getElementById('ci-fatura-data').value;
   if(!dataFatura){ alert('Informe a data do pagamento da fatura.'); return; }
-  const total = itens.reduce((a,i)=>a+Number(i.valor||0),0);
-  if(!confirm(`Fechar a fatura de ${MESES[mes]}/${ano}?\n\n${itens.length} item(ns), total ${fmtBRL(total)}.\nIsso cria ${itens.length} lançamento(s) de DESPESA no Fluxo de Caixa, todos datados de ${fmtData(dataFatura)}, cada um com sua própria categoria/OS.\n\nOs itens somem desta lista depois de fechados.`)) return;
-
-  for(const item of itens){
-    const okIns = await sbInsert('fluxo_caixa', {
-      data_movimento: dataFatura,
-      cliente: item.responsavel || '',
-      tipo: 'DESPESA',
-      categoria: item.categoria || 'DEMAIS GASTOS',
-      valor: Number(item.valor||0),
-      mes: parseInt(dataFatura.slice(5,7)),
-      ano: parseInt(dataFatura.slice(0,4)),
-      os_id: item.os_id || null,
-      classificacao: item.os_id ? null : (item.classificacao || 'pendente'),
-      observacao: 'Fatura cartão — compra em '+fmtData(item.data)+': '+item.descricao+(item.responsavel?' ('+item.responsavel+')':'')
-    });
-    if(!okIns){
-      alert('Parou no meio — um dos lançamentos não foi criado. Confira o que já foi lançado no Fluxo de Caixa antes de tentar fechar de novo (os itens já lançados não vão duplicar).');
-      await carregarTudo(); render_cartao(); return;
-    }
-    await sbUpdate('cartao_itens', {fechado:true}, 'id', item.id);
-  }
-  alert(`Fatura de ${MESES[mes]}/${ano} fechada! ${itens.length} lançamento(s) criado(s) no Fluxo de Caixa.`);
+  const total = Math.round(itens.reduce((a,i)=>a+Number(i.valor||0),0)*100)/100;
+  const chave=`CC:${ano}-${String(mes).padStart(2,'0')}`;
+  const jaTem=(D.fluxo||[]).find(f=>f.classificacao==='fatura_cartao' && f.rateio_id===chave);
+  if(jaTem){ alert(`A fatura de ${MESES[mes]}/${ano} já foi fechada (lançamento de ${fmtData(jaTem.data_movimento)}). Para refazer, exclua aquele lançamento no Fluxo de Caixa — as compras voltam a ficar em aberto.`); return; }
+  if(!confirm(`Fechar a fatura de ${MESES[mes]}/${ano}?\n\n${itens.length} compra(s), total ${fmtBRL(total)}.\nCria UM lançamento de despesa no Fluxo de Caixa, em ${fmtData(dataFatura)}. Nos resultados ele conta compra por compra, com a categoria e a OS de cada uma.`)) return;
+  const ok = await sbInsert('fluxo_caixa', {
+    data_movimento: dataFatura, cliente: 'Fatura cartão de crédito', tipo: 'DESPESA',
+    categoria: 'CARTÃO DE CRÉDITO', valor: total,
+    mes: parseInt(dataFatura.slice(5,7)), ano: parseInt(dataFatura.slice(0,4)),
+    os_id: null, classificacao: 'fatura_cartao', rateio_id: chave, competencia: `${ano}-${String(mes).padStart(2,'0')}`,
+    forma_conta:'conta', observacao: `Fatura ${String(mes).padStart(2,'0')}/${ano} — ${itens.length} compra(s)`
+  });
+  if(!ok){ alert('Não foi possível criar o lançamento da fatura. Nada foi fechado.'); return; }
+  for(const item of itens) await sbUpdate('cartao_itens', {fechado:true}, 'id', item.id);
+  alert(`Fatura de ${MESES[mes]}/${ano} fechada: um lançamento de ${fmtBRL(total)} no Fluxo de Caixa.`);
   await carregarTudo();
   render_cartao();
 }
@@ -6481,16 +6475,65 @@ function _dePDF(){
 // da competência. Só para cálculos de custo/resultado — telas e conciliação
 // continuam vendo D.fluxo (um lançamento por pagamento).
 function _fluxoOS(){
+  const m=_fluxoOS._m;
+  if(m && m.f===D.fluxo && m.c===D.cartao_itens && m.d===D.diario_equipe) return m.out;
   const out=[];
   (D.fluxo||[]).forEach(f=>{
+    // Fatura do cartão consolidada: vira as compras dela (categoria e OS de cada uma)
+    if(f.tipo==='DESPESA' && f.classificacao==='fatura_cartao' && f.rateio_id){
+      const itens=_itensDaFatura(f);
+      let soma=0;
+      itens.forEach(it=>{ const v=Number(it.valor||0); soma+=v; out.push(Object.assign({},f,{
+        valor:v, categoria:it.categoria||f.categoria, subcategoria:it.subcategoria||null,
+        os_id:it.os_id||null, classificacao:it.os_id?null:(it.classificacao||'pendente'),
+        observacao:'Fatura cartão — compra em '+fmtData(it.data)+': '+(it.descricao||''), _faturaItem:it.id })); });
+      const dif=Math.round((Number(f.valor||0)-soma)*100)/100;
+      if(Math.abs(dif)>=0.01) out.push(Object.assign({},f,{valor:dif, classificacao:'pendente', observacao:'Diferença entre o pagamento da fatura e as compras lançadas', _faturaItem:null}));
+      return;
+    }
     if(!(f.tipo==='DESPESA' && f.classificacao==='rateio_diario' && !f.os_id && f.competencia && f.rateio_id)){ out.push(f); return; }
-    const mid=String(f.rateio_id).split(':')[1]; const [a,m]=String(f.competencia).split('-').map(Number);
-    const d=(typeof _deCalcular==='function')?_deCalcular(m,a)[mid]:null;
+    const mid=String(f.rateio_id).split(':')[1]; const [a,mm]=String(f.competencia).split('-').map(Number);
+    const d=(typeof _deCalcular==='function')?_deCalcular(mm,a)[mid]:null;
     if(!d||!d.total){ out.push(Object.assign({},f,{classificacao:'indireta'})); return; }
     _deDividirPorDias(Number(f.valor||0),d.porOS,d.total).forEach(p=>out.push(Object.assign({},f,{
       valor:p.valor, os_id:p.chave==='SEM OS'?null:parseInt(p.chave), classificacao:p.chave==='SEM OS'?'indireta':null, _rateioDiario:true })));
   });
+  _fluxoOS._m={f:D.fluxo,c:D.cartao_itens,d:D.diario_equipe,out};
   return out;
+}
+// Compras de uma fatura consolidada: rateio_id = "CC:AAAA-MM" (mês/ano da fatura)
+function _itensDaFatura(f){
+  const [a,m]=String(f.rateio_id||'').replace(/^CC:/,'').split('-').map(Number);
+  return (D.cartao_itens||[]).filter(i=>i.fechado && Number(i.mes)===m && Number(i.ano)===a);
+}
+function _verFaturaCartao(id){
+  const f=(D.fluxo||[]).find(x=>String(x.id)===String(id)); if(!f) return;
+  const itens=_itensDaFatura(f).slice().sort((x,y)=>(x.data||'').localeCompare(y.data||''));
+  const [a,m]=String(f.rateio_id||'').replace(/^CC:/,'').split('-').map(Number);
+  const soma=itens.reduce((s,i)=>s+Number(i.valor||0),0);
+  const porOS={}, porCat={};
+  itens.forEach(i=>{ const k=i.os_id?String(i.os_id):(i.classificacao==='indireta'?'INDIRETA':'PENDENTE'); porOS[k]=(porOS[k]||0)+Number(i.valor||0);
+    const c=_rotuloCat(i.categoria,i.subcategoria)||'—'; porCat[c]=(porCat[c]||0)+Number(i.valor||0); });
+  const rotOS=k=>k==='INDIRETA'?'<b>Indireta</b>':k==='PENDENTE'?'<b>Pendente</b> <span class="text-muted">(sem OS)</span>':esc(_deOSLabel(k));
+  const tab=(obj,rot)=>`<table style="font-size:12px"><tbody>${Object.entries(obj).sort((x,y)=>y[1]-x[1]).map(([k,v])=>`<tr><td>${rot(k)}</td><td class="td-num">${fmtBRL(v)}</td><td class="td-num text-muted">${soma?(v/soma*100).toFixed(1):0}%</td></tr>`).join('')}</tbody></table>`;
+  const dif=Math.round((Number(f.valor||0)-soma)*100)/100;
+  abrirModal(`💳 Fatura do cartão — ${MESES[m]||'?'}/${a||'?'}`,`
+    <div style="display:flex;flex-wrap:wrap;gap:18px;margin-bottom:12px;font-size:13px">
+      <div><span class="text-muted">Pago em</span><br><b>${fmtData(f.data_movimento)}</b></div>
+      <div><span class="text-muted">Valor pago</span><br><b>${fmtBRL(f.valor)}</b></div>
+      <div><span class="text-muted">Compras</span><br><b>${itens.length} · ${fmtBRL(soma)}</b></div>
+    </div>
+    ${Math.abs(dif)>=0.01?alertaBox('warning',`<span>Diferença de <b>${fmtBRL(dif)}</b> entre o valor pago e as compras desta fatura.</span>`):''}
+    <div class="grid-2" style="gap:14px;margin-bottom:12px">
+      <div><div style="font-weight:600;font-size:13px;margin-bottom:4px">Por OS</div><div class="table-wrap">${tab(porOS,rotOS)}</div></div>
+      <div><div style="font-weight:600;font-size:13px;margin-bottom:4px">Por categoria</div><div class="table-wrap">${tab(porCat,k=>esc(k))}</div></div>
+    </div>
+    <div style="font-weight:600;font-size:13px;margin-bottom:4px">Compras</div>
+    <div class="table-wrap" style="max-height:40vh;overflow:auto"><table style="font-size:12px"><thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>OS</th><th class="td-num">Valor</th></tr></thead><tbody>
+      ${itens.map(i=>`<tr><td style="white-space:nowrap">${fmtData(i.data)}</td><td>${esc(i.descricao||'')}</td><td class="text-xs">${esc(_rotuloCat(i.categoria,i.subcategoria)||'')}</td><td>${i.os_id?'#'+i.os_id:(i.classificacao==='indireta'?'<span class="text-xs">indireta</span>':'<span class="badge badge-amarelo">pendente</span>')}</td><td class="td-num">${fmtBRL(i.valor)}</td></tr>`).join('')}
+    </tbody></table></div>
+    <p class="text-xs text-muted" style="margin-top:8px">No Fluxo de Caixa fica um lançamento só (o pagamento da fatura). Nos resultados e relatórios ele conta compra por compra, com a categoria e a OS de cada uma — corrigir uma compra na tela do Cartão já reflete aqui.</p>`,
+  `<button class="btn btn-outline" onclick="fecharModal();nav('cartao')">Abrir o Cartão</button><button class="btn btn-primary" onclick="fecharModal()">Fechar</button>`,true);
 }
 // Detalhe de um pagamento consolidado: divisão por OS pelos dias do Diário
 function _verRateioDiario(id){
@@ -8846,8 +8889,8 @@ function render_relatorios(){
       <table><thead><tr><th>Mês</th><th class="td-num">Receita</th><th class="td-num">Despesa</th><th class="td-num">Resultado</th><th class="td-num">Margem</th></tr></thead>
       <tbody>${[1,2,3,4,5,6,7,8,9,10,11,12].map(m=>{
         const mesStr=String(m).padStart(2,'0');
-        const rec=D.fluxo.filter(r=>r.tipo==='RECEITA'&&(r.data_movimento||'').slice(5,7)===mesStr).reduce((a,b)=>a+Number(b.valor),0);
-        const desp=D.fluxo.filter(r=>r.tipo==='DESPESA'&&(r.data_movimento||'').slice(5,7)===mesStr).reduce((a,b)=>a+Number(b.valor),0);
+        const rec=_fluxoOS().filter(r=>r.tipo==='RECEITA'&&(r.data_movimento||'').slice(5,7)===mesStr).reduce((a,b)=>a+Number(b.valor),0);
+        const desp=_fluxoOS().filter(r=>r.tipo==='DESPESA'&&(r.data_movimento||'').slice(5,7)===mesStr).reduce((a,b)=>a+Number(b.valor),0);
         if(!rec&&!desp)return'';
         const res=rec-desp;
         return`<tr><td>${MESES[m]}</td><td class="td-num verde">${fmtBRL(rec)}</td><td class="td-num vermelho">${fmtBRL(desp)}</td><td class="td-num ${res>=0?'verde':'vermelho'}">${fmtBRL(res)}</td><td class="td-num">${rec?(res/rec*100).toFixed(1)+'%':'—'}</td></tr>`;
@@ -9682,7 +9725,7 @@ function renderResultadoOperacional(){
 
   // ── Receitas e despesas do fluxo no mês ──
   const receitas = D.fluxo.filter(f=>f.tipo==='RECEITA' && noMes(f.data_movimento));
-  const despesas = D.fluxo.filter(f=>f.tipo==='DESPESA' && noMes(f.data_movimento));
+  const despesas = _fluxoOS().filter(f=>f.tipo==='DESPESA' && noMes(f.data_movimento));
   const totRec = receitas.reduce((a,f)=>a+Number(f.valor||0),0);
   const totDesp = despesas.reduce((a,f)=>a+Number(f.valor||0),0);
   const resultado = totRec - totDesp;
