@@ -5529,7 +5529,7 @@ function aplicarFiltroPagar(){ lerFiltro(); render_pagar(); }
 const ESTRUTURA_DESPESA_PADRAO = [
   ['FUNCIONÁRIO','Wemerson'], ['FUNCIONÁRIO','Flávio'], ['FUNCIONÁRIO','João'], ['FUNCIONÁRIO','João Pedro'], ['FUNCIONÁRIO','Lucas'],
   ['FUNCIONÁRIO','Felipe'], ['FUNCIONÁRIO','Outros funcionários'], ['FUNCIONÁRIO','Avulso diarista'], ['FUNCIONÁRIO','Encargos e benefícios'],
-  ['IMPOSTOS',''], ['IMPOSTOS','Simples Nacional'], ['IMPOSTOS','INSS sobre pró-labore'], ['IMPOSTOS','Diferencial de alíquota (DIFAL)'], ['IMPOSTOS','Multas e juros'],
+  ['IMPOSTOS',''], ['IMPOSTOS','Simples Nacional'], ['IMPOSTOS','INSS sobre pró-labore'], ['IMPOSTOS','Diferencial de alíquota (DIFAL)'], ['IMPOSTOS','Multas e juros'], ['DESPESAS FINANCEIRAS','Juros e multas por atraso'],
   ['CREA','ART'], ['CREA','Anuidade'],
   ['DESLOCAMENTO','Alimentação'], ['DESLOCAMENTO','Hospedagem'],
   ['VEÍCULOS','Combustível'], ['VEÍCULOS','Documento'], ['VEÍCULOS','Manutenção'], ['VEÍCULOS','Sem parar'], ['VEÍCULOS','Seguro'], ['VEÍCULOS','Financiamento'],
@@ -7668,9 +7668,17 @@ async function _extLancarUm(m, s){
   if(s.cnpj) comum.cnpj=s.cnpj;
   if(tv==='rec' && idv) comum.conta_receber_id=parseInt(idv);
   if(tv==='pag' && idv) comum.conta_pagar_id=parseInt(idv);
-  const partes = s.categoria==='__OS__' ? _extPartesPelaOS(m.valor, osNum, 'RECEBIMENTO') : [{tipo:s.categoria, valor:m.valor}];
+  const jurosPag = (tv==='pag' && s.jurosPag>0.004 && s._jurosVinc===s.vinculo) ? s.jurosPag : 0;
+  const principal = Math.round((m.valor-jurosPag)*100)/100;
+  const partes = s.categoria==='__OS__' ? _extPartesPelaOS(m.valor, osNum, 'RECEBIMENTO') : [{tipo:s.categoria, valor:principal}];
   for(const parte of partes){
     if(!await _extInserirFluxo({ ...comum, categoria:parte.tipo, valor:parte.valor })) return false;
+  }
+  if(jurosPag){
+    const dj={ ...comum, categoria:'DESPESAS FINANCEIRAS › Juros e multas por atraso', valor:jurosPag,
+      observacao:`Multa/juros por atraso — ${s.nome||''}${s.obs?' — '+s.obs:''}` };
+    delete dj.conta_pagar_id;
+    if(!await _extInserirFluxo(dj)) return false;
   }
   if(comum.conta_receber_id){
     const contaR=(D.receber||[]).find(x=>x.id===comum.conta_receber_id);
@@ -7892,6 +7900,23 @@ function _extSugerir(m, ctx){
         motivo:`Conta a pagar em aberto: ${c.p.fornecedor}, ${fmtBRL(c.p.valor)}, venc. ${fmtData(c.p.data_vencimento)}`});
       return s;
     }
+    // Débito de título um pouco ACIMA de uma conta em aberto/vencida (até 5%), pago depois
+    // do vencimento: é a conta com multa/juros. Lança a conta + a diferença em separado.
+    if(/T[ÍI]T|BOLETO|COMPE/.test(H)){
+      const cj=(D.pagar||[]).filter(p=>p.status!=='PAGO' && !ctx.usadosPag.has(p.id))
+        .map(p=>({p, v:Number(p.valor||0), atraso:_extDiasEntre(m.data, p.data_vencimento||m.data), sim:_extSimNome(p.fornecedor,m.nome)}))
+        .filter(x=>x.v>0 && m.valor>x.v+0.004 && m.valor<=x.v*1.05+0.004 && x.atraso>=0 && x.atraso<=60)
+        .sort((a,b)=>b.sim-a.sim || a.atraso-b.atraso || (m.valor-a.v)-(m.valor-b.v));
+      const j=cj[0];
+      if(j){
+        ctx.usadosPag.add(j.p.id);
+        const juros=Math.round((m.valor-j.v)*100)/100;
+        Object.assign(s,{status:'revisar', vinculo:'pag:'+j.p.id, nome:j.p.fornecedor, categoria:j.p.categoria||'', indireta:true,
+          jurosPag:juros, _jurosVinc:'pag:'+j.p.id,
+          motivo:`Parece a conta a pagar de ${j.p.fornecedor} (${fmtBRL(j.v)}, venc. ${fmtData(j.p.data_vencimento)}), paga ${j.atraso} dia(s) depois: lança ${fmtBRL(j.v)} na conta e ${fmtBRL(juros)} de multa/juros em DESPESAS FINANCEIRAS. Confira.`});
+        return s;
+      }
+    }
   }
 
   // 4) Histórico: mesmo CNPJ, mesmo nome ou mesma descrição do banco já lançados antes
@@ -7960,6 +7985,17 @@ function _extMarcarDuplicados(movs, sugs){
     let f=doDia.find(f=>Math.abs(Number(f.valor||0)-m.valor)<0.01);
     // Lançado dividido (por boleto e/ou por serviço da OS), inclusive depois de as
     // contas já terem sido baixadas (reimportar o mesmo extrato):
+    if(!f && tipo==='DESPESA'){
+      // conta a pagar lançada separada da multa/juros (mesmo dia, mesmo fornecedor)
+      const livres=doDia.filter(x=>!usados.has(x.id));
+      const pg=livres.filter(x=>x.conta_pagar_id);
+      for(const a of pg){
+        const nomeA=_normBusca(a.fornecedor||'');
+        const js=livres.filter(x=>x.id!==a.id && /juros|multa/i.test((x.categoria||'')+' '+(x.subcategoria||'')) && _normBusca(x.fornecedor||'')===nomeA);
+        const comb=[a,...js];
+        if(js.length && Math.abs(comb.reduce((t,x)=>t+Number(x.valor||0),0)-m.valor)<0.01){ comb.forEach(x=>usados.add(x.id)); f=a; break; }
+      }
+    }
     if(!f && tipo==='RECEITA'){
       const livres=doDia.filter(x=>!usados.has(x.id));
       const somaDe=ls=>Math.round(ls.reduce((a,x)=>a+Number(x.valor||0),0)*100)/100;
